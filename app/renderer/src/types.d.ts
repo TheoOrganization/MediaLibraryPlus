@@ -23,6 +23,7 @@ declare global {
       backfillMissingPosters: () => Promise<PosterBackfillSummary>;
       scanLibraries: (mode?: LibraryMode) => Promise<ScanSummary>;
       addLibraryRoot: (mode: LibraryMode) => Promise<AppShellState>;
+      removeLibraryRoot: (mode: LibraryMode, rootPath: string) => Promise<AppShellState>;
       moveMovie: (movieId: string, mode: LibraryMode) => Promise<MovieRecord>;
       moveMovies: (movieIds: string[], mode: LibraryMode) => Promise<MovieRecord[]>;
       unlockGentle: (pin: string) => Promise<{ ok: boolean; message: string }>;

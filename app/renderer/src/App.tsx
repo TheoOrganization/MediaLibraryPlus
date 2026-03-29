@@ -59,6 +59,7 @@ const defaultOrganizationDraft: OrganizationSettings = {
 const defaultScanOptions: ScanAutomationOptions = {
   importOnlyCompleteVideos: true,
   importBetterQuality: true,
+  importOnlyJav: true,
   moveRename: true,
   scanAllSubfolders: true,
   resolveLongPath: true,
@@ -71,6 +72,24 @@ const defaultScanOptions: ScanAutomationOptions = {
 export function App() {
   const desktopApi = window.desktopApi;
   const [appState, setAppState] = useState<AppShellState | null>(null);
+  const [bootstrapError, setBootstrapError] = useState<string | null>(null);
+  if (!appState) {
+    if (bootstrapError) {
+      return (
+        <div className="loading-shell">
+          <div className="error-message" style={{ color: "#f44336" }}>{bootstrapError}</div>
+          <button className="primary-button" onClick={handleRetryBootstrap} type="button">Retry</button>
+        </div>
+      );
+    }
+    // Initial loading screen while app state is being prepared from the Desktop API
+    return (
+      <div className="loading-screen">
+        <div className="spinner" />
+        <div>Loading MLA+</div>
+      </div>
+    );
+  }
   const [movies, setMovies] = useState<MovieRecord[]>([]);
   const [activePage, setActivePage] = useState<AppPage>("home");
   const [selectedMovieId, setSelectedMovieId] = useState<string | null>(null);
@@ -94,7 +113,18 @@ export function App() {
   );
   const posterWarmupRef = useRef<Set<string>>(new Set());
   const deferredSearch = useDeferredValue(searchInput);
+  const [showDvdId, setShowDvdId] = useState(true);
+  const [showTitle, setShowTitle] = useState(true);
+  const [actressFilter, setActressFilter] = useState("");
+  const [isReady, setIsReady] = useState(false);
   const selectedMovie = movies.find((movie) => movie.id === selectedMovieId) ?? null;
+  const filteredMovies = actressFilter.trim()
+    ? movies.filter((movie) =>
+        movie.actresses.some((actress) =>
+          actress.toLowerCase().includes(actressFilter.toLowerCase())
+        )
+      )
+    : movies;
   const isScanning = Boolean(scanProgress && activeScanStages.has(scanProgress.stage));
   const progressPercent = getProgressPercent(scanProgress);
   const scanStageLabel = getScanStageLabel(scanProgress);
@@ -126,12 +156,13 @@ export function App() {
       }
 
       if (progress.currentFile) {
-        setRecentProcessedFiles((current) =>
-          [progress.currentFile, ...current.filter((file) => file !== progress.currentFile)].slice(
-            0,
-            8
-          )
-        );
+        setRecentProcessedFiles((current) => {
+          const base = current.filter((file) => file !== progress.currentFile);
+          const next: string[] = [];
+          next.push(progress.currentFile as string);
+          next.push(...base);
+          return next.slice(0, 8);
+        });
       }
     });
 
@@ -192,12 +223,25 @@ export function App() {
     if (!desktopApi) {
       return;
     }
+    try {
+      const shellState = await desktopApi.getAppState();
+      setAppState(shellState);
+      setMetadataDraft(shellState.metadataSettings);
+      setOrganizationDraft(shellState.organizationSettings);
+      setStatusMessage("Desktop shell ready. Choose a media folder and scan it.");
+      setIsReady(true);
+      setBootstrapError(null);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to bootstrap MLA+ desktop shell.";
+      setBootstrapError(message);
+      setStatusMessage(message);
+    }
+  }
 
-    const shellState = await desktopApi.getAppState();
-    setAppState(shellState);
-    setMetadataDraft(shellState.metadataSettings);
-    setOrganizationDraft(shellState.organizationSettings);
-    setStatusMessage("Desktop shell ready. Choose a media folder and scan it.");
+  function handleRetryBootstrap(): void {
+    // Clear previous error and retry bootstrap
+    setBootstrapError(null);
+    void bootstrap();
   }
 
   async function refreshMovies(query?: string): Promise<void> {
@@ -445,6 +489,28 @@ export function App() {
     setPinInput("");
   }
 
+  async function handleAddRoot(mode: LibraryMode): Promise<void> {
+    if (!desktopApi) {
+      setStatusMessage("Desktop bridge unavailable. Restart MLA+ and try again.");
+      return;
+    }
+
+    const nextState = await (desktopApi as any).addLibraryRoot(mode);
+    setAppState(nextState);
+    setStatusMessage(`Added new ${mode} library root.`);
+  }
+
+  async function handleRemoveRoot(mode: LibraryMode, rootPath: string): Promise<void> {
+    if (!desktopApi) {
+      setStatusMessage("Desktop bridge unavailable. Restart MLA+ and try again.");
+      return;
+    }
+
+    const nextState = await (desktopApi as any).removeLibraryRoot(mode, rootPath);
+    setAppState(nextState);
+    setStatusMessage(`Removed ${mode} library root.`);
+  }
+
   function toggleSelected(movieId: string): void {
     setSelectedIds((current) =>
       current.includes(movieId)
@@ -489,6 +555,16 @@ export function App() {
   }
 
   if (!appState) {
+    if (bootstrapError) {
+      return (
+        <div className="loading-shell">
+          <div className="error-message" style={{ color: "#f44336" }}>{bootstrapError}</div>
+          <button className="primary-button" onClick={handleRetryBootstrap} type="button">
+            Retry
+          </button>
+        </div>
+      );
+    }
     return <div className="loading-shell">Booting MLA+ desktop shell...</div>;
   }
 
@@ -572,6 +648,31 @@ export function App() {
             </button>
           </div>
         </header>
+
+        <div className="filter-bar">
+          <label className="toggle-field">
+            <input
+              checked={showDvdId}
+              onChange={(event) => setShowDvdId(event.target.checked)}
+              type="checkbox"
+            />
+            <span>Show DVD ID</span>
+          </label>
+          <label className="toggle-field">
+            <input
+              checked={showTitle}
+              onChange={(event) => setShowTitle(event.target.checked)}
+              type="checkbox"
+            />
+            <span>Show Title</span>
+          </label>
+          <input
+            className="search-input actress-filter"
+            placeholder="Filter by actress..."
+            value={actressFilter}
+            onChange={(event) => setActressFilter(event.target.value)}
+          />
+        </div>
 
         {scanProgress && (
           <section className="panel scan-monitor-panel">
@@ -734,6 +835,22 @@ export function App() {
                   </button>
                   <button
                     className="ghost-button"
+                    disabled={isScanning || filteredMovies.length === 0}
+                    onClick={() => setSelectedIds(filteredMovies.map((m) => m.id))}
+                    type="button"
+                  >
+                    Select all ({filteredMovies.length})
+                  </button>
+                  <button
+                    className="ghost-button"
+                    disabled={isScanning || selectedIds.length === 0}
+                    onClick={() => setSelectedIds([])}
+                    type="button"
+                  >
+                    Deselect all
+                  </button>
+                  <button
+                    className="ghost-button"
                     disabled={isScanning}
                     onClick={selectMissingPosterTitles}
                     type="button"
@@ -767,7 +884,7 @@ export function App() {
 
               <div className="library-layout">
                 <div className="movie-grid">
-                  {movies.map((movie) => (
+{filteredMovies.map((movie) => (
                     <article
                       className={
                         movie.id === selectedMovieId ? "movie-tile active" : "movie-tile"
@@ -790,7 +907,10 @@ export function App() {
                         <PosterVisual movie={movie} />
                         <div className="poster-content">
                           <span className="mode-pill">{movie.libraryMode}</span>
-                          <strong>{movie.title}</strong>
+                          {showDvdId && movie.videoId && (
+                            <span className="dvd-id">{movie.videoId}</span>
+                          )}
+                          {showTitle && <strong>{movie.title}</strong>}
                           <small>
                             {movie.year ?? "Unknown year"} - {movie.resolution}
                           </small>
@@ -1165,21 +1285,58 @@ export function App() {
               <div className="panel">
                 <p className="eyebrow">Library roots</p>
                 <h3>Normal</h3>
-                <ul className="plain-list">
+                <div className="roots-list">
                   {appState.roots.normal.length > 0 ? (
-                    appState.roots.normal.map((root) => <li key={root}>{root}</li>)
+                    appState.roots.normal.map((root) => (
+                      <div className="root-item" key={root}>
+                        <span className="root-path">{root}</span>
+                        <button
+                          className="ghost-button small-button"
+                          onClick={() => void handleRemoveRoot("normal", root)}
+                          type="button"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))
                   ) : (
-                    <li>No normal roots configured.</li>
+                    <p className="muted-text">No normal roots configured.</p>
                   )}
-                </ul>
-                <h3>Gentle</h3>
-                <ul className="plain-list">
+                </div>
+                <button
+                  className="ghost-button"
+                  onClick={() => void handleAddRoot("normal")}
+                  type="button"
+                >
+                  Add normal root
+                </button>
+
+                <h3 style={{ marginTop: "1.2rem" }}>Gentle</h3>
+                <div className="roots-list">
                   {appState.roots.gentle.length > 0 ? (
-                    appState.roots.gentle.map((root) => <li key={root}>{root}</li>)
+                    appState.roots.gentle.map((root) => (
+                      <div className="root-item" key={root}>
+                        <span className="root-path">{root}</span>
+                        <button
+                          className="ghost-button small-button"
+                          onClick={() => void handleRemoveRoot("gentle", root)}
+                          type="button"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))
                   ) : (
-                    <li>No gentle roots configured.</li>
+                    <p className="muted-text">No gentle roots configured.</p>
                   )}
-                </ul>
+                </div>
+                <button
+                  className="ghost-button"
+                  onClick={() => void handleAddRoot("gentle")}
+                  type="button"
+                >
+                  Add gentle root
+                </button>
               </div>
 
               <div className="panel">
@@ -1228,6 +1385,19 @@ export function App() {
                   type="checkbox"
                 />
                 <span>Import better quality</span>
+              </label>
+              <label className="toggle-field">
+                <input
+                  checked={scanOptionsDraft.importOnlyJav}
+                  onChange={(event) =>
+                    setScanOptionsDraft((current) => ({
+                      ...current,
+                      importOnlyJav: event.target.checked
+                    }))
+                  }
+                  type="checkbox"
+                />
+                <span>Import only JAV (has video ID)</span>
               </label>
               <label className="toggle-field">
                 <input

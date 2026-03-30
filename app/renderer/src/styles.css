@@ -121,9 +121,12 @@ code {
   border: 0;
   border-radius: 18px;
   transition:
-    transform 180ms ease,
-    box-shadow 180ms ease,
-    background 180ms ease;
+    transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    box-shadow 240ms ease,
+    background 240ms ease,
+    color 240ms ease,
+    border-color 240ms ease,
+    opacity 240ms ease;
 }
 
 .poster-card,
@@ -141,8 +144,14 @@ code {
 
 .nav-link:hover,
 .nav-link.active {
-  background: rgba(255, 255, 255, 0.06);
-  transform: translateX(4px);
+  background: rgba(255, 255, 255, 0.08);
+  transform: translateX(6px);
+}
+
+.nav-link.active {
+  background: rgba(255, 255, 255, 0.1);
+  border-left: 3px solid var(--primary);
+  padding-left: calc(1.05rem - 3px);
 }
 
 .sidebar-footer {
@@ -492,7 +501,7 @@ code {
 
 .movie-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr));
   gap: 0.9rem;
 }
 
@@ -508,6 +517,16 @@ code {
 .movie-tile.active {
   border-color: rgba(255, 122, 61, 0.4);
   box-shadow: 0 12px 32px rgba(255, 122, 61, 0.18);
+}
+
+.movie-tile.selected {
+  border-color: rgba(108, 198, 187, 0.5);
+  box-shadow: 0 8px 24px rgba(108, 198, 187, 0.18);
+}
+
+.movie-tile.active.selected {
+  border-color: rgba(255, 122, 61, 0.55);
+  box-shadow: 0 12px 36px rgba(255, 122, 61, 0.22), 0 0 0 2px rgba(108, 198, 187, 0.35);
 }
 
 .tile-check {
@@ -741,6 +760,37 @@ code {
   padding: 1.4rem;
   display: grid;
   gap: 1rem;
+}
+
+.selection-box {
+  position: fixed;
+  pointer-events: none;
+  border: 1px solid rgba(108, 198, 187, 0.65);
+  background: rgba(108, 198, 187, 0.1);
+  border-radius: 6px;
+  z-index: 200;
+}
+
+.columns-control {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--muted);
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+
+.columns-control input[type="range"] {
+  width: 80px;
+  accent-color: var(--secondary);
+  cursor: pointer;
+}
+
+.columns-control .columns-value {
+  min-width: 1.4rem;
+  text-align: center;
+  color: var(--secondary);
+  font-weight: 600;
 }
 
 @media (max-width: 1100px) {

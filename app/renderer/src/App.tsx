@@ -45,6 +45,8 @@ const popularSamples = [
 
 const activeScanStages = new Set(["preparing", "discovering", "processing"]);
 
+const MIN_DRAG_THRESHOLD = 5;
+
 const defaultMetadataDraft: MetadataSettings = {
   tmdbReadAccessToken: "",
   language: "en-US",
@@ -98,6 +100,26 @@ export function App() {
   const isScanning = Boolean(scanProgress && activeScanStages.has(scanProgress.stage));
   const progressPercent = getProgressPercent(scanProgress);
   const scanStageLabel = getScanStageLabel(scanProgress);
+
+  // Multi-select and workspace state
+  const [gridColumns, setGridColumns] = useState(4);
+  const lastClickedIdRef = useRef<string | null>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const dragStartRef = useRef<{
+    clientX: number;
+    clientY: number;
+    hasModifier: boolean;
+  } | null>(null);
+  const hasDraggedRef = useRef(false);
+  const [selectionBox, setSelectionBox] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const moviesRef = useRef(movies);
+  moviesRef.current = movies;
+  const selectedIdSet = new Set(selectedIds);
   const organizationPreview = buildOrganizationPreview(
     organizationDraft,
     selectedMovie
@@ -480,6 +502,84 @@ export function App() {
     setOrganizationDraft(preset);
   }
 
+  // Drag-selection window listeners
+  useEffect(() => {
+    function onMouseMove(event: MouseEvent) {
+      if (!dragStartRef.current) return;
+
+      const start = dragStartRef.current;
+      const minX = Math.min(start.clientX, event.clientX);
+      const minY = Math.min(start.clientY, event.clientY);
+      const maxX = Math.max(start.clientX, event.clientX);
+      const maxY = Math.max(start.clientY, event.clientY);
+
+      if (maxX - minX < MIN_DRAG_THRESHOLD && maxY - minY < MIN_DRAG_THRESHOLD) return;
+
+      hasDraggedRef.current = true;
+      setSelectionBox({ left: minX, top: minY, width: maxX - minX, height: maxY - minY });
+
+      if (!gridRef.current) return;
+      const tiles = gridRef.current.querySelectorAll<HTMLElement>("[data-movie-id]");
+      const nextIds: string[] = [];
+      tiles.forEach((tile) => {
+        const rect = tile.getBoundingClientRect();
+        if (rect.left < maxX && rect.right > minX && rect.top < maxY && rect.bottom > minY) {
+          const movieId = tile.dataset.movieId;
+          if (movieId) nextIds.push(movieId);
+        }
+      });
+      setSelectedIds(nextIds);
+    }
+
+    function onMouseUp() {
+      if (dragStartRef.current && !hasDraggedRef.current && !dragStartRef.current.hasModifier) {
+        setSelectedIds([]);
+      }
+      dragStartRef.current = null;
+      hasDraggedRef.current = false;
+      setSelectionBox(null);
+    }
+
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+    return () => {
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+  }, []);
+
+  function handleGridMouseDown(event: React.MouseEvent<HTMLDivElement>): void {
+    const target = event.target as HTMLElement;
+    if (target.closest("button") || target.closest("label") || target.closest("input")) return;
+    event.preventDefault();
+    hasDraggedRef.current = false;
+    dragStartRef.current = {
+      clientX: event.clientX,
+      clientY: event.clientY,
+      hasModifier: event.shiftKey || event.ctrlKey || event.metaKey
+    };
+  }
+
+  function handleTileClick(movie: MovieRecord, event: React.MouseEvent): void {
+    if (event.ctrlKey || event.metaKey) {
+      toggleSelected(movie.id);
+      lastClickedIdRef.current = movie.id;
+    } else if (event.shiftKey && lastClickedIdRef.current) {
+      const lastIdx = moviesRef.current.findIndex((m) => m.id === lastClickedIdRef.current);
+      const thisIdx = moviesRef.current.findIndex((m) => m.id === movie.id);
+      if (lastIdx !== -1 && thisIdx !== -1) {
+        const [start, end] =
+          lastIdx < thisIdx ? [lastIdx, thisIdx] : [thisIdx, lastIdx];
+        const rangeIds = moviesRef.current.slice(start, end + 1).map((m) => m.id);
+        setSelectedIds((prev) => Array.from(new Set([...prev, ...rangeIds])));
+      }
+    } else {
+      setSelectedMovieId(movie.id);
+      setSelectedIds([movie.id]);
+      lastClickedIdRef.current = movie.id;
+    }
+  }
+
   if (!desktopApi) {
     return (
       <div className="loading-shell">
@@ -716,6 +816,18 @@ export function App() {
                   <h3>Batch-safe local file control</h3>
                 </div>
                 <div className="inline-actions">
+                  <div className="columns-control">
+                    <span>Columns</span>
+                    <input
+                      max={6}
+                      min={2}
+                      onChange={(event) => setGridColumns(Number(event.target.value))}
+                      step={1}
+                      type="range"
+                      value={gridColumns}
+                    />
+                    <span className="columns-value">{gridColumns}</span>
+                  </div>
                   <button
                     className="secondary-button"
                     disabled={isScanning}
@@ -766,17 +878,27 @@ export function App() {
               </div>
 
               <div className="library-layout">
-                <div className="movie-grid">
+                <div
+                  className="movie-grid"
+                  onMouseDown={handleGridMouseDown}
+                  ref={gridRef}
+                  style={{ "--cols": gridColumns } as React.CSSProperties}
+                >
                   {movies.map((movie) => (
                     <article
-                      className={
-                        movie.id === selectedMovieId ? "movie-tile active" : "movie-tile"
-                      }
+                      className={[
+                        "movie-tile",
+                        movie.id === selectedMovieId ? "active" : "",
+                        selectedIdSet.has(movie.id) ? "selected" : ""
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
+                      data-movie-id={movie.id}
                       key={movie.id}
                     >
                       <label className="tile-check">
                         <input
-                          checked={selectedIds.includes(movie.id)}
+                          checked={selectedIdSet.has(movie.id)}
                           onChange={() => toggleSelected(movie.id)}
                           type="checkbox"
                         />
@@ -784,7 +906,7 @@ export function App() {
                       </label>
                       <button
                         className="tile-body"
-                        onClick={() => setSelectedMovieId(movie.id)}
+                        onClick={(event) => handleTileClick(movie, event)}
                         type="button"
                       >
                         <PosterVisual movie={movie} />
@@ -1379,6 +1501,18 @@ export function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {selectionBox && (
+        <div
+          className="selection-box"
+          style={{
+            height: selectionBox.height,
+            left: selectionBox.left,
+            top: selectionBox.top,
+            width: selectionBox.width
+          }}
+        />
       )}
     </div>
   );

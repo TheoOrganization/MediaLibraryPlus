@@ -102,7 +102,11 @@ export function App() {
   const scanStageLabel = getScanStageLabel(scanProgress);
 
   // Multi-select and workspace state
-  const [gridColumns, setGridColumns] = useState(4);
+  const [gridColumns, setGridColumns] = useState(() => {
+    const saved = localStorage.getItem("mla-grid-cols");
+    return saved ? Math.max(2, Math.min(6, Number(saved))) : 4;
+  });
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const lastClickedIdRef = useRef<string | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const dragStartRef = useRef<{
@@ -119,6 +123,12 @@ export function App() {
   } | null>(null);
   const moviesRef = useRef(movies);
   moviesRef.current = movies;
+  const activePageRef = useRef(activePage);
+  activePageRef.current = activePage;
+  const selectedMovieIdRef = useRef(selectedMovieId);
+  selectedMovieIdRef.current = selectedMovieId;
+  const gridColumnsRef = useRef(gridColumns);
+  gridColumnsRef.current = gridColumns;
   const selectedIdSet = new Set(selectedIds);
   const organizationPreview = buildOrganizationPreview(
     organizationDraft,
@@ -502,6 +512,11 @@ export function App() {
     setOrganizationDraft(preset);
   }
 
+  function changeGridColumns(cols: number): void {
+    setGridColumns(cols);
+    localStorage.setItem("mla-grid-cols", String(cols));
+  }
+
   // Drag-selection window listeners
   useEffect(() => {
     function onMouseMove(event: MouseEvent) {
@@ -546,6 +561,78 @@ export function App() {
       window.removeEventListener("mousemove", onMouseMove);
       window.removeEventListener("mouseup", onMouseUp);
     };
+  }, []);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      const focused = document.activeElement;
+      const isTyping =
+        focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement;
+      if (isTyping) return;
+
+      const onLibrary = activePageRef.current === "library";
+
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") {
+        if (onLibrary && moviesRef.current.length > 0) {
+          event.preventDefault();
+          setSelectedIds(moviesRef.current.map((m) => m.id));
+        }
+        return;
+      }
+
+      if (event.key === "Escape" && onLibrary) {
+        event.preventDefault();
+        setSelectedIds([]);
+        return;
+      }
+
+      if (
+        onLibrary &&
+        ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)
+      ) {
+        event.preventDefault();
+        const all = moviesRef.current;
+        if (all.length === 0) return;
+        const curIdx = all.findIndex((m) => m.id === selectedMovieIdRef.current);
+        // If nothing is selected, start from the beginning
+        const safeIdx = curIdx < 0 ? 0 : curIdx;
+        const cols = gridColumnsRef.current;
+        let nextIdx: number;
+        if (event.key === "ArrowRight") {
+          nextIdx = (safeIdx + 1) % all.length;
+        } else if (event.key === "ArrowLeft") {
+          nextIdx = safeIdx === 0 ? all.length - 1 : safeIdx - 1;
+        } else if (event.key === "ArrowDown") {
+          // Stay in place when already on the last row
+          const candidate = safeIdx + cols;
+          nextIdx = candidate < all.length ? candidate : safeIdx;
+        } else {
+          // ArrowUp — stay in place when already on the first row
+          const candidate = safeIdx - cols;
+          nextIdx = candidate >= 0 ? candidate : safeIdx;
+        }
+        const next = all[nextIdx];
+        setSelectedMovieId(next.id);
+        if (event.shiftKey && curIdx >= 0 && nextIdx !== safeIdx) {
+          const [from, to] = safeIdx < nextIdx ? [safeIdx, nextIdx] : [nextIdx, safeIdx];
+          const rangeIds = all.slice(from, to + 1).map((m) => m.id);
+          setSelectedIds((prev) => Array.from(new Set([...prev, ...rangeIds])));
+        } else if (!event.shiftKey) {
+          setSelectedIds([next.id]);
+        }
+        lastClickedIdRef.current = next.id;
+        if (gridRef.current) {
+          const tile = gridRef.current.querySelector<HTMLElement>(
+            `[data-movie-id="${CSS.escape(next.id)}"]`
+          );
+          tile?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        }
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
   function handleGridMouseDown(event: React.MouseEvent<HTMLDivElement>): void {
@@ -594,50 +681,60 @@ export function App() {
 
   return (
     <div className="app-shell">
-      <aside className="sidebar">
-        <div>
-          <p className="eyebrow">Electron Desktop</p>
-          <h1>MLA+</h1>
-          <p className="sidebar-copy">
-            Local-first media management with Electron main process logic, React
-            renderer pages, SQLite storage, and room for FFmpeg automation.
-          </p>
-        </div>
+      <aside className={sidebarCollapsed ? "sidebar collapsed" : "sidebar"}>
+        <button
+          aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          className="sidebar-toggle"
+          onClick={() => setSidebarCollapsed((v) => !v)}
+          type="button"
+        >
+          {sidebarCollapsed ? "›" : "‹"}
+        </button>
+        <div className="sidebar-inner">
+          <div>
+            <p className="eyebrow">Electron Desktop</p>
+            <h1>MLA+</h1>
+            <p className="sidebar-copy">
+              Local-first media management with Electron main process logic, React
+              renderer pages, SQLite storage, and room for FFmpeg automation.
+            </p>
+          </div>
 
-        <nav className="nav">
-          {pages.map((page) => (
+          <nav className="nav">
+            {pages.map((page) => (
+              <button
+                key={page.id}
+                className={page.id === activePage ? "nav-link active" : "nav-link"}
+                onClick={() => setActivePage(page.id)}
+                type="button"
+              >
+                {page.label}
+              </button>
+            ))}
+          </nav>
+
+          <section className="sidebar-showcase">
+            <div className="sidebar-showcase-header">
+              <p className="eyebrow">Popular picks</p>
+              <span>Sample posters</span>
+            </div>
+            <div className="sidebar-poster-grid">
+              {popularSamples.slice(0, 4).map((sample) => (
+                <SamplePosterCard key={sample.title} sample={sample} small />
+              ))}
+            </div>
+          </section>
+
+          <div className="sidebar-footer">
             <button
-              key={page.id}
-              className={page.id === activePage ? "nav-link active" : "nav-link"}
-              onClick={() => setActivePage(page.id)}
+              className="ghost-button"
+              onClick={() => setShowPinPrompt(true)}
               type="button"
             >
-              {page.label}
+              Gentle vault
             </button>
-          ))}
-        </nav>
-
-        <section className="sidebar-showcase">
-          <div className="sidebar-showcase-header">
-            <p className="eyebrow">Popular picks</p>
-            <span>Sample posters</span>
+            <p className="status-note">{statusMessage}</p>
           </div>
-          <div className="sidebar-poster-grid">
-            {popularSamples.slice(0, 4).map((sample) => (
-              <SamplePosterCard key={sample.title} sample={sample} small />
-            ))}
-          </div>
-        </section>
-
-        <div className="sidebar-footer">
-          <button
-            className="ghost-button"
-            onClick={() => setShowPinPrompt(true)}
-            type="button"
-          >
-            Gentle vault
-          </button>
-          <p className="status-note">{statusMessage}</p>
         </div>
       </aside>
 
@@ -821,7 +918,7 @@ export function App() {
                     <input
                       max={6}
                       min={2}
-                      onChange={(event) => setGridColumns(Number(event.target.value))}
+                      onChange={(event) => changeGridColumns(Number(event.target.value))}
                       step={1}
                       type="range"
                       value={gridColumns}

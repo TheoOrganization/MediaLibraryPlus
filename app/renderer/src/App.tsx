@@ -5,6 +5,7 @@ import {
   useRef,
   useState
 } from "react";
+import type { CSSProperties, MouseEvent as ReactMouseEvent } from "react";
 import type {
   AppPage,
   AppShellState,
@@ -69,27 +70,14 @@ const defaultScanOptions: ScanAutomationOptions = {
   addToGentleModeLibrary: false
 };
 
+const LIBRARY_WALL_STORAGE_KEY = "mla-plus-library-wall-columns";
+const DEFAULT_LIBRARY_WALL_COLUMNS = 4;
+const PLAYER_SUBTITLE_OFF = "off";
+
 export function App() {
   const desktopApi = window.desktopApi;
   const [appState, setAppState] = useState<AppShellState | null>(null);
   const [bootstrapError, setBootstrapError] = useState<string | null>(null);
-  if (!appState) {
-    if (bootstrapError) {
-      return (
-        <div className="loading-shell">
-          <div className="error-message" style={{ color: "#f44336" }}>{bootstrapError}</div>
-          <button className="primary-button" onClick={handleRetryBootstrap} type="button">Retry</button>
-        </div>
-      );
-    }
-    // Initial loading screen while app state is being prepared from the Desktop API
-    return (
-      <div className="loading-screen">
-        <div className="spinner" />
-        <div>Loading MLA+</div>
-      </div>
-    );
-  }
   const [movies, setMovies] = useState<MovieRecord[]>([]);
   const [activePage, setActivePage] = useState<AppPage>("home");
   const [selectedMovieId, setSelectedMovieId] = useState<string | null>(null);
@@ -97,8 +85,11 @@ export function App() {
   const [searchInput, setSearchInput] = useState("");
   const [statusMessage, setStatusMessage] = useState("Preparing local library...");
   const [showPinPrompt, setShowPinPrompt] = useState(false);
+  const [showPinSetupPrompt, setShowPinSetupPrompt] = useState(false);
   const [showScanOptionsPrompt, setShowScanOptionsPrompt] = useState(false);
   const [pinInput, setPinInput] = useState("");
+  const [newPinInput, setNewPinInput] = useState("");
+  const [confirmPinInput, setConfirmPinInput] = useState("");
   const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
   const [lastScanSummary, setLastScanSummary] = useState<ScanSummary | null>(null);
   const [recentProcessedFiles, setRecentProcessedFiles] = useState<string[]>([]);
@@ -116,8 +107,18 @@ export function App() {
   const [showDvdId, setShowDvdId] = useState(true);
   const [showTitle, setShowTitle] = useState(true);
   const [actressFilter, setActressFilter] = useState("");
-  const [isReady, setIsReady] = useState(false);
+  const [nowPlayingMovieId, setNowPlayingMovieId] = useState<string | null>(null);
+  const [playerSubtitleId, setPlayerSubtitleId] = useState<string>(PLAYER_SUBTITLE_OFF);
+  const [playerStatus, setPlayerStatus] = useState<"idle" | "playing" | "paused" | "ended">(
+    "idle"
+  );
+  const [showWatchPanel, setShowWatchPanel] = useState(false);
+  const [libraryWallColumns, setLibraryWallColumns] = useState<number>(() =>
+    readStoredLibraryWallColumns()
+  );
+  const playerRef = useRef<HTMLVideoElement | null>(null);
   const selectedMovie = movies.find((movie) => movie.id === selectedMovieId) ?? null;
+  const nowPlayingMovie = movies.find((movie) => movie.id === nowPlayingMovieId) ?? null;
   const filteredMovies = actressFilter.trim()
     ? movies.filter((movie) =>
         movie.actresses.some((actress) =>
@@ -132,6 +133,22 @@ export function App() {
     organizationDraft,
     selectedMovie
   );
+  const movieGridStyle = {
+    "--movie-card-width": `${getMovieCardWidth(libraryWallColumns)}px`
+  } as CSSProperties;
+  const libraryWallLabel = getLibraryWallLabel(libraryWallColumns);
+  const playerSubtitleOptions = nowPlayingMovie
+    ? nowPlayingMovie.subtitles.map((subtitle) => ({
+        ...subtitle,
+        supportedInPlayer: isPlayerTrackSupported(subtitle.path)
+      }))
+    : [];
+  const activePlayerSubtitle =
+    playerSubtitleOptions.find((subtitle) => subtitle.id === playerSubtitleId) ?? null;
+  const nowPlayingIndex = nowPlayingMovie
+    ? filteredMovies.findIndex((movie) => movie.id === nowPlayingMovie.id)
+    : -1;
+  const playerCanStep = filteredMovies.length > 1 && nowPlayingIndex >= 0;
 
   useEffect(() => {
     if (!desktopApi) {
@@ -207,6 +224,70 @@ export function App() {
       .catch(() => undefined);
   }, [desktopApi, movies, isScanning, deferredSearch]);
 
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+
+    window.localStorage.setItem(
+      LIBRARY_WALL_STORAGE_KEY,
+      String(clampLibraryWallColumns(libraryWallColumns))
+    );
+  }, [libraryWallColumns]);
+
+  useEffect(() => {
+    if (!selectedMovieId && filteredMovies.length > 0) {
+      setSelectedMovieId(filteredMovies[0].id);
+    }
+  }, [filteredMovies, selectedMovieId]);
+
+  useEffect(() => {
+    if (selectedMovieId) {
+      setShowWatchPanel(true);
+    }
+  }, [selectedMovieId]);
+
+  useEffect(() => {
+    if (nowPlayingMovieId && !movies.some((movie) => movie.id === nowPlayingMovieId)) {
+      setNowPlayingMovieId(null);
+      setPlayerStatus("idle");
+      setPlayerSubtitleId(PLAYER_SUBTITLE_OFF);
+    }
+  }, [movies, nowPlayingMovieId]);
+
+  useEffect(() => {
+    if (!nowPlayingMovie) {
+      setPlayerSubtitleId(PLAYER_SUBTITLE_OFF);
+      return;
+    }
+
+    const preferredSubtitleId = pickPreferredSubtitleId(
+      nowPlayingMovie,
+      metadataDraft.language
+    );
+    setPlayerSubtitleId(preferredSubtitleId);
+  }, [nowPlayingMovieId, nowPlayingMovie, metadataDraft.language]);
+
+  useEffect(() => {
+    const video = playerRef.current;
+    if (!video) {
+      return;
+    }
+
+    const trackById = new Map(playerSubtitleOptions.map((subtitle) => [subtitle.id, subtitle]));
+    const textTracks = Array.from(video.textTracks);
+
+    for (let index = 0; index < textTracks.length; index += 1) {
+      const textTrack = textTracks[index];
+      const option = playerSubtitleOptions[index];
+      const shouldShow =
+        option &&
+        option.id === playerSubtitleId &&
+        trackById.get(option.id)?.supportedInPlayer;
+      textTrack.mode = shouldShow ? "showing" : "disabled";
+    }
+  }, [playerSubtitleId, playerSubtitleOptions, nowPlayingMovieId]);
+
   const actressDirectory = (() => {
     const counts = new Map<string, number>();
     for (const movie of movies) {
@@ -224,14 +305,16 @@ export function App() {
       return;
     }
     try {
+      console.log("bootstrap:start");
       const shellState = await desktopApi.getAppState();
+      console.log("bootstrap:received", shellState);
       setAppState(shellState);
       setMetadataDraft(shellState.metadataSettings);
       setOrganizationDraft(shellState.organizationSettings);
       setStatusMessage("Desktop shell ready. Choose a media folder and scan it.");
-      setIsReady(true);
       setBootstrapError(null);
     } catch (error) {
+      console.error("bootstrap:failed", error);
       const message = error instanceof Error ? error.message : "Failed to bootstrap MLA+ desktop shell.";
       setBootstrapError(message);
       setStatusMessage(message);
@@ -438,12 +521,33 @@ export function App() {
     }
   }
 
+  function stopPlaybackForMove(targetMovieIds: string[]): void {
+    if (!nowPlayingMovieId || !targetMovieIds.includes(nowPlayingMovieId)) {
+      return;
+    }
+
+    const video = playerRef.current;
+    if (video) {
+      video.pause();
+      video.removeAttribute("src");
+      while (video.firstChild) {
+        video.removeChild(video.firstChild);
+      }
+      video.load();
+    }
+
+    setNowPlayingMovieId(null);
+    setPlayerSubtitleId(PLAYER_SUBTITLE_OFF);
+    setPlayerStatus("idle");
+  }
+
   async function handleMoveOne(movieId: string, mode: LibraryMode): Promise<void> {
     if (!desktopApi) {
       setStatusMessage("Desktop bridge unavailable. Restart MLA+ and try again.");
       return;
     }
 
+    stopPlaybackForMove([movieId]);
     setStatusMessage(`Moving title into ${mode} library...`);
     await desktopApi.moveMovie(movieId, mode);
     await refreshMovies(deferredSearch);
@@ -462,6 +566,7 @@ export function App() {
     }
 
     const moveCount = selectedIds.length;
+    stopPlaybackForMove(selectedIds);
     setStatusMessage(`Moving ${moveCount} movies into ${mode} library...`);
     await desktopApi.moveMovies(selectedIds, mode);
     setSelectedIds([]);
@@ -486,6 +591,33 @@ export function App() {
     setMetadataDraft(nextState.metadataSettings);
     setOrganizationDraft(nextState.organizationSettings);
     setShowPinPrompt(false);
+    setPinInput("");
+  }
+
+  async function handleSaveLibraryPin(): Promise<void> {
+    if (!desktopApi) {
+      setStatusMessage("Desktop bridge unavailable. Restart MLA+ and try again.");
+      return;
+    }
+
+    if (newPinInput !== confirmPinInput) {
+      setStatusMessage("PIN confirmation does not match.");
+      return;
+    }
+
+    const result = await desktopApi.setGentlePin(newPinInput);
+    setStatusMessage(result.message);
+    if (!result.ok) {
+      return;
+    }
+
+    const nextState = await desktopApi.getAppState();
+    setAppState(nextState);
+    setMetadataDraft(nextState.metadataSettings);
+    setOrganizationDraft(nextState.organizationSettings);
+    setShowPinSetupPrompt(false);
+    setNewPinInput("");
+    setConfirmPinInput("");
     setPinInput("");
   }
 
@@ -546,6 +678,62 @@ export function App() {
     setOrganizationDraft(preset);
   }
 
+  function updateLibraryWallColumns(nextValue: number): void {
+    setLibraryWallColumns(clampLibraryWallColumns(nextValue));
+  }
+
+  function handleSelectMovie(movieId: string): void {
+    setSelectedMovieId(movieId);
+    setShowWatchPanel(true);
+  }
+
+  function handlePlayMovie(movieId: string): void {
+    setSelectedMovieId(movieId);
+    setNowPlayingMovieId(movieId);
+    setPlayerStatus("idle");
+    setShowWatchPanel(true);
+  }
+
+  function handleQueueSelection(movieId: string): void {
+    handleSelectMovie(movieId);
+  }
+
+  function handleTogglePlayback(): void {
+    const video = playerRef.current;
+    if (!video) {
+      return;
+    }
+
+    if (video.paused) {
+      void video.play();
+      return;
+    }
+
+    video.pause();
+  }
+
+  function handleRestartPlayback(): void {
+    const video = playerRef.current;
+    if (!video) {
+      return;
+    }
+
+    video.currentTime = 0;
+    void video.play();
+  }
+
+  function handleStepPlayback(direction: -1 | 1): void {
+    if (!playerCanStep) {
+      return;
+    }
+
+    const nextIndex = (nowPlayingIndex + direction + filteredMovies.length) % filteredMovies.length;
+    const nextMovie = filteredMovies[nextIndex];
+    if (nextMovie) {
+      handlePlayMovie(nextMovie.id);
+    }
+  }
+
   if (!desktopApi) {
     return (
       <div className="loading-shell">
@@ -565,7 +753,12 @@ export function App() {
         </div>
       );
     }
-    return <div className="loading-shell">Booting MLA+ desktop shell...</div>;
+    return (
+      <div className="loading-screen">
+        <div className="spinner" />
+        <div>Loading MLA+</div>
+      </div>
+    );
   }
 
   return (
@@ -882,14 +1075,57 @@ export function App() {
                 </div>
               </div>
 
-              <div className="library-layout">
-                <div className="movie-grid">
+              <div className="library-toolbar">
+                <div className="library-toolbar-copy">
+                  <p className="eyebrow">Wall density</p>
+                  <strong>{libraryWallLabel}</strong>
+                  <span>
+                    Targeting {libraryWallColumns} card{libraryWallColumns === 1 ? "" : "s"} per
+                    row when space allows.
+                  </span>
+                </div>
+                <div className="library-zoom-controls">
+                  <button
+                    className="ghost-button zoom-button"
+                    disabled={libraryWallColumns <= 1}
+                    onClick={() => updateLibraryWallColumns(libraryWallColumns - 1)}
+                    type="button"
+                  >
+                    -
+                  </button>
+                  <label className="zoom-slider">
+                    <span>Zoom</span>
+                    <input
+                      aria-label="Movie wall density"
+                      max={5}
+                      min={1}
+                      onChange={(event) => updateLibraryWallColumns(Number(event.target.value))}
+                      type="range"
+                      value={libraryWallColumns}
+                    />
+                    <small>{libraryWallColumns === 1 ? "Poster focus" : `${libraryWallColumns}-up shelf`}</small>
+                  </label>
+                  <button
+                    className="ghost-button zoom-button"
+                    disabled={libraryWallColumns >= 5}
+                    onClick={() => updateLibraryWallColumns(libraryWallColumns + 1)}
+                    type="button"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+
+              <div className={showWatchPanel ? "library-layout show-watch-panel" : "library-layout"}>
+                <div className="movie-grid" style={movieGridStyle}>
 {filteredMovies.map((movie) => (
                     <article
                       className={
                         movie.id === selectedMovieId ? "movie-tile active" : "movie-tile"
                       }
                       key={movie.id}
+                      onMouseLeave={resetMovieTilePointer}
+                      onMouseMove={handleMovieTilePointerMove}
                     >
                       <label className="tile-check">
                         <input
@@ -901,7 +1137,8 @@ export function App() {
                       </label>
                       <button
                         className="tile-body"
-                        onClick={() => setSelectedMovieId(movie.id)}
+                        onClick={() => handleSelectMovie(movie.id)}
+                        onDoubleClick={() => handlePlayMovie(movie.id)}
                         type="button"
                       >
                         <PosterVisual movie={movie} />
@@ -924,7 +1161,158 @@ export function App() {
                 <div className="detail-panel">
                   {selectedMovie ? (
                     <>
-                      <p className="eyebrow">Movie detail</p>
+                      <div className="watch-panel-header">
+                        <div>
+                          <p className="eyebrow">Built-in player</p>
+                          <h3>{nowPlayingMovie ? nowPlayingMovie.title : "Ready to watch"}</h3>
+                          <p className="detail-meta">
+                            {nowPlayingMovie
+                              ? `${getPlayerStatusLabel(playerStatus)} · ${nowPlayingMovie.year ?? "Unknown year"} · ${nowPlayingMovie.resolution}`
+                              : "Pick a title from the wall, then start playback without leaving the library."}
+                          </p>
+                        </div>
+                        <button
+                          className="ghost-button watch-back-button"
+                          onClick={() => setShowWatchPanel(false)}
+                          type="button"
+                        >
+                          Back to wall
+                        </button>
+                      </div>
+
+                      <div className="player-shell">
+                        {nowPlayingMovie ? (
+                          <video
+                            ref={playerRef}
+                            autoPlay
+                            className="media-player"
+                            controls
+                            key={nowPlayingMovie.id}
+                            onEnded={() => setPlayerStatus("ended")}
+                            onPause={() => setPlayerStatus("paused")}
+                            onPlay={() => setPlayerStatus("playing")}
+                            poster={nowPlayingMovie.posterUrl ?? undefined}
+                            preload="metadata"
+                          >
+                            <source
+                              src={toFileUrl(nowPlayingMovie.sourcePath)}
+                              type={getVideoMimeType(nowPlayingMovie.sourcePath)}
+                            />
+                            {playerSubtitleOptions
+                              .filter((subtitle) => subtitle.supportedInPlayer)
+                              .map((subtitle) => (
+                                <track
+                                  default={subtitle.id === playerSubtitleId}
+                                  key={subtitle.id}
+                                  kind="subtitles"
+                                  label={subtitle.language}
+                                  src={toFileUrl(subtitle.path)}
+                                  srcLang={normalizeSubtitleLanguage(subtitle.language)}
+                                />
+                              ))}
+                          </video>
+                        ) : (
+                          <div className="player-empty-state">
+                            <PosterVisual detail movie={selectedMovie} />
+                            <div className="player-empty-copy">
+                              <strong>{selectedMovie.title}</strong>
+                              <span>
+                                Start playback here and keep browsing the movie wall on the left.
+                              </span>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="player-command-bar">
+                        <button
+                          className="primary-button"
+                          onClick={() => handlePlayMovie(selectedMovie.id)}
+                          type="button"
+                        >
+                          {nowPlayingMovie?.id === selectedMovie.id ? "Replay current" : "Play selected"}
+                        </button>
+                        <button
+                          className="secondary-button"
+                          disabled={!nowPlayingMovie}
+                          onClick={handleTogglePlayback}
+                          type="button"
+                        >
+                          {playerStatus === "playing" ? "Pause" : "Play"}
+                        </button>
+                        <button
+                          className="ghost-button"
+                          disabled={!nowPlayingMovie}
+                          onClick={handleRestartPlayback}
+                          type="button"
+                        >
+                          Restart
+                        </button>
+                        <button
+                          className="ghost-button"
+                          disabled={!playerCanStep}
+                          onClick={() => handleStepPlayback(-1)}
+                          type="button"
+                        >
+                          Previous
+                        </button>
+                        <button
+                          className="ghost-button"
+                          disabled={!playerCanStep}
+                          onClick={() => handleStepPlayback(1)}
+                          type="button"
+                        >
+                          Next
+                        </button>
+                      </div>
+
+                      <div className="player-side-controls">
+                        <label className="player-select">
+                          <span>Browse while watching</span>
+                          <select
+                            onChange={(event) => handleQueueSelection(event.target.value)}
+                            value={selectedMovie.id}
+                          >
+                            {filteredMovies.map((movie) => (
+                              <option key={movie.id} value={movie.id}>
+                                {movie.title} {movie.year ? `(${movie.year})` : ""}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <label className="player-select">
+                          <span>Subtitle match</span>
+                          <select
+                            disabled={!nowPlayingMovie}
+                            onChange={(event) => setPlayerSubtitleId(event.target.value)}
+                            value={playerSubtitleId}
+                          >
+                            <option value={PLAYER_SUBTITLE_OFF}>Off</option>
+                            {playerSubtitleOptions.map((subtitle) => (
+                              <option key={subtitle.id} value={subtitle.id}>
+                                {subtitle.language}
+                                {subtitle.supportedInPlayer ? "" : " (listed only)"}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+
+                      {nowPlayingMovie && (
+                        <div className="player-hint-card">
+                          <strong>Smart subtitle match</strong>
+                          <p>
+                            {activePlayerSubtitle
+                              ? activePlayerSubtitle.supportedInPlayer
+                                ? `Using ${activePlayerSubtitle.language} in the player.`
+                                : `${activePlayerSubtitle.language} was matched, but this subtitle format is not rendered by the built-in player yet.`
+                              : "No subtitle track matched automatically for this movie."}
+                          </p>
+                        </div>
+                      )}
+
+                      <p className="eyebrow">Selected movie</p>
                       <div className="detail-poster-shell">
                         <PosterVisual detail movie={selectedMovie} />
                       </div>
@@ -967,6 +1355,13 @@ export function App() {
                         )}
                       </div>
                       <div className="detail-actions">
+                        <button
+                          className="secondary-button"
+                          onClick={() => handlePlayMovie(selectedMovie.id)}
+                          type="button"
+                        >
+                          Watch in player
+                        </button>
                         <button
                           className="secondary-button"
                           onClick={() => void handleRefreshSelectedPosters([selectedMovie.id])}
@@ -1278,8 +1673,19 @@ export function App() {
                   <li>Platform: {appState.platform}</li>
                   <li>Version: {appState.version}</li>
                   <li>Gentle unlocked: {appState.gentleUnlocked ? "Yes" : "No"}</li>
-                  <li>Starter PIN: {appState.starterPinHint}</li>
+                  <li>
+                    Library PIN: {appState.usesStarterPin ? `Starter PIN available (${appState.starterPinHint})` : "Custom PIN configured"}
+                  </li>
                 </ul>
+                <div className="inline-actions">
+                  <button
+                    className="secondary-button"
+                    onClick={() => setShowPinSetupPrompt(true)}
+                    type="button"
+                  >
+                    {appState.usesStarterPin ? "Set up library PIN" : "Change library PIN"}
+                  </button>
+                </div>
               </div>
 
               <div className="panel">
@@ -1550,6 +1956,52 @@ export function App() {
           </div>
         </div>
       )}
+
+      {showPinSetupPrompt && (
+        <div className="modal-backdrop">
+          <div className="modal-card">
+            <p className="eyebrow">Library security</p>
+            <h3>{appState?.usesStarterPin ? "Set up library PIN" : "Change library PIN"}</h3>
+            <p className="subtle">
+              Choose a 4 to 8 digit PIN for unlocking the gentle library on this workspace.
+            </p>
+            <input
+              className="search-input"
+              inputMode="numeric"
+              maxLength={8}
+              onChange={(event) => setNewPinInput(event.target.value)}
+              placeholder="New PIN"
+              type="password"
+              value={newPinInput}
+            />
+            <input
+              className="search-input"
+              inputMode="numeric"
+              maxLength={8}
+              onChange={(event) => setConfirmPinInput(event.target.value)}
+              placeholder="Confirm PIN"
+              type="password"
+              value={confirmPinInput}
+            />
+            <div className="inline-actions">
+              <button
+                className="primary-button"
+                onClick={() => void handleSaveLibraryPin()}
+                type="button"
+              >
+                Save PIN
+              </button>
+              <button
+                className="ghost-button"
+                onClick={() => setShowPinSetupPrompt(false)}
+                type="button"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -1606,6 +2058,92 @@ function PosterVisual(props: {
       <div className="poster-shade" />
     </div>
   );
+}
+
+function toFileUrl(filePath: string): string {
+  const normalizedPath = filePath.replace(/\\/g, "/");
+  const prefixedPath = normalizedPath.startsWith("/") ? normalizedPath : `/${normalizedPath}`;
+  return encodeURI(`file://${prefixedPath}`);
+}
+
+function normalizeSubtitleLanguage(language: string): string {
+  const normalized = language.trim().toLowerCase();
+  if (!normalized) {
+    return "und";
+  }
+
+  const [base] = normalized.split(/[-_ ]/);
+  return base || "und";
+}
+
+function getFileExtension(filePath: string): string {
+  const match = /\.([a-z0-9]+)$/i.exec(filePath);
+  return match ? `.${match[1].toLowerCase()}` : "";
+}
+
+function isPlayerTrackSupported(filePath: string): boolean {
+  return getFileExtension(filePath) === ".vtt";
+}
+
+function pickPreferredSubtitleId(movie: MovieRecord, preferredLanguage: string): string {
+  const subtitles = movie.subtitles;
+  if (subtitles.length === 0) {
+    return PLAYER_SUBTITLE_OFF;
+  }
+
+  const normalizedPreferred = normalizeSubtitleLanguage(preferredLanguage);
+  const exactMatch = subtitles.find(
+    (subtitle) => normalizeSubtitleLanguage(subtitle.language) === normalizedPreferred
+  );
+  if (exactMatch) {
+    return exactMatch.id;
+  }
+
+  const englishMatch = subtitles.find(
+    (subtitle) => normalizeSubtitleLanguage(subtitle.language) === "en"
+  );
+  if (englishMatch) {
+    return englishMatch.id;
+  }
+
+  const supportedMatch = subtitles.find((subtitle) => isPlayerTrackSupported(subtitle.path));
+  if (supportedMatch) {
+    return supportedMatch.id;
+  }
+
+  return subtitles[0].id;
+}
+
+function getVideoMimeType(filePath: string): string {
+  switch (getFileExtension(filePath)) {
+    case ".mkv":
+      return "video/x-matroska";
+    case ".webm":
+      return "video/webm";
+    case ".mov":
+      return "video/quicktime";
+    case ".avi":
+      return "video/x-msvideo";
+    case ".wmv":
+      return "video/x-ms-wmv";
+    case ".m4v":
+      return "video/x-m4v";
+    default:
+      return "video/mp4";
+  }
+}
+
+function getPlayerStatusLabel(status: "idle" | "playing" | "paused" | "ended"): string {
+  switch (status) {
+    case "playing":
+      return "Now playing";
+    case "paused":
+      return "Paused";
+    case "ended":
+      return "Ended";
+    default:
+      return "Ready";
+  }
 }
 
 function getProgressPercent(progress: ScanProgress | null): number {
@@ -1771,4 +2309,79 @@ function getScanStageLabel(progress: ScanProgress | null): string {
     default:
       return "Idle";
   }
+}
+
+function clampLibraryWallColumns(value: number): number {
+  if (!Number.isFinite(value)) {
+    return DEFAULT_LIBRARY_WALL_COLUMNS;
+  }
+
+  return Math.min(5, Math.max(1, Math.round(value)));
+}
+
+function readStoredLibraryWallColumns(): number {
+  if (typeof window === "undefined") {
+    return DEFAULT_LIBRARY_WALL_COLUMNS;
+  }
+
+  const raw = window.localStorage.getItem(LIBRARY_WALL_STORAGE_KEY);
+  return raw ? clampLibraryWallColumns(Number(raw)) : DEFAULT_LIBRARY_WALL_COLUMNS;
+}
+
+function getMovieCardWidth(columns: number): number {
+  switch (clampLibraryWallColumns(columns)) {
+    case 1:
+      return 560;
+    case 2:
+      return 340;
+    case 3:
+      return 250;
+    case 4:
+      return 200;
+    case 5:
+      return 160;
+    default:
+      return 200;
+  }
+}
+
+function getLibraryWallLabel(columns: number): string {
+  switch (clampLibraryWallColumns(columns)) {
+    case 1:
+      return "Focus mode";
+    case 2:
+      return "Wide gallery";
+    case 3:
+      return "Balanced wall";
+    case 4:
+      return "Shelf view";
+    case 5:
+      return "Dense archive";
+    default:
+      return "Balanced wall";
+  }
+}
+
+function handleMovieTilePointerMove(event: ReactMouseEvent<HTMLElement>): void {
+  const tile = event.currentTarget;
+  const bounds = tile.getBoundingClientRect();
+  const pointerX = event.clientX - bounds.left;
+  const pointerY = event.clientY - bounds.top;
+  const centerX = bounds.width / 2;
+  const centerY = bounds.height / 2;
+  const rotateX = ((centerY - pointerY) / bounds.height) * 10;
+  const rotateY = ((pointerX - centerX) / bounds.width) * 10;
+
+  tile.style.setProperty("--pointer-x", `${((pointerX / bounds.width) * 100).toFixed(2)}%`);
+  tile.style.setProperty("--pointer-y", `${((pointerY / bounds.height) * 100).toFixed(2)}%`);
+  tile.style.setProperty("--tile-rotate-x", `${rotateX.toFixed(2)}deg`);
+  tile.style.setProperty("--tile-rotate-y", `${rotateY.toFixed(2)}deg`);
+}
+
+function resetMovieTilePointer(event: ReactMouseEvent<HTMLElement>): void {
+  const tile = event.currentTarget;
+  tile.style.setProperty("--pointer-x", "50%");
+  tile.style.setProperty("--pointer-y", "50%");
+  tile.style.setProperty("--tile-rotate-x", "0deg");
+  tile.style.setProperty("--tile-rotate-y", "0deg");
 }

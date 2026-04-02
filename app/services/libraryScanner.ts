@@ -71,6 +71,7 @@ type ValidationResult =
 export const DEFAULT_SCAN_OPTIONS: ScanAutomationOptions = {
   importOnlyCompleteVideos: true,
   importBetterQuality: true,
+  importOnlyJav: true,
   moveRename: true,
   scanAllSubfolders: true,
   resolveLongPath: true,
@@ -223,6 +224,15 @@ export async function scanLibraries(
         }
       }
 
+      if (scanOptions.importOnlyJav && !candidate.parsed.videoId) {
+        skipped += 1;
+        errors.push(
+          `${candidate.mode}:${candidate.videoFile} - Skipped: No video ID detected (JAV filter enabled).`
+        );
+        processedFiles += 1;
+        continue;
+      }
+
       try {
         const onlineMetadata = await resolveOnlineImportMetadata(
           candidate.mode,
@@ -233,13 +243,16 @@ export async function scanLibraries(
           ? await findMatchingSubtitleCandidates(candidate.videoFile)
           : [];
 
+        const existingVideoId = database.getMovieVideoIdBySourcePath(candidate.videoFile);
+        const videoIdForRename = existingVideoId || candidate.parsed.videoId;
+
         const processed = await applyProcessingOptions({
           libraryMode: candidate.mode,
           root: candidate.root,
           videoPath: candidate.videoFile,
           title: candidate.parsed.title,
           year: candidate.parsed.year,
-          videoId: candidate.parsed.videoId,
+          videoId: videoIdForRename,
           actresses,
           modelName: onlineMetadata?.modelName ?? null,
           subtitles,

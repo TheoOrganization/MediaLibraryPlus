@@ -22,6 +22,8 @@ let mainWindow: BrowserWindow | null = null;
 let database: DatabaseClient;
 let gentleUnlocked = false;
 
+app.disableHardwareAcceleration();
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1480,
@@ -43,6 +45,74 @@ function createWindow(): void {
   } else {
     void mainWindow.loadFile(path.join(__dirname, "../renderer/index.html"));
   }
+
+  mainWindow.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL) => {
+    console.error("Renderer failed to load", {
+      errorCode,
+      errorDescription,
+      validatedURL
+    });
+  });
+
+  mainWindow.webContents.on(
+    "console-message",
+    (_event, level, message, line, sourceId) => {
+      console.log("Renderer console", {
+        level,
+        message,
+        line,
+        sourceId
+      });
+    }
+  );
+
+  mainWindow.webContents.on("render-process-gone", (_event, details) => {
+    console.error("Renderer process exited", details);
+  });
+
+  mainWindow.webContents.on("dom-ready", () => {
+    if (rendererUrl) {
+      mainWindow?.webContents.openDevTools({ mode: "detach" });
+    }
+  });
+
+  mainWindow.webContents.on("did-finish-load", () => {
+    void mainWindow?.webContents
+      .executeJavaScript(
+        `({
+          href: window.location.href,
+          title: document.title,
+          readyState: document.readyState,
+          bodyText: document.body?.innerText ?? "",
+          hasDesktopApi: typeof window.desktopApi !== "undefined",
+          rootHtml: document.getElementById("root")?.innerHTML ?? ""
+        })`,
+        true
+      )
+      .then((snapshot) => {
+        console.log("Renderer snapshot", snapshot);
+      })
+      .catch((error) => {
+        console.error("Renderer snapshot failed", error);
+      });
+
+    setTimeout(() => {
+      void mainWindow?.webContents
+        .executeJavaScript(
+          `({
+            bodyText: document.body?.innerText ?? "",
+            rootHtml: document.getElementById("root")?.innerHTML ?? ""
+          })`,
+          true
+        )
+        .then((snapshot) => {
+          console.log("Renderer delayed snapshot", snapshot);
+        })
+        .catch((error) => {
+          console.error("Renderer delayed snapshot failed", error);
+        });
+    }, 3000);
+  });
 }
 
 function buildShellState(): AppShellState {
@@ -52,6 +122,7 @@ function buildShellState(): AppShellState {
     gentleUnlocked,
     roots: database.getRoots(),
     starterPinHint: database.getStarterPinHint(),
+    usesStarterPin: database.usesStarterPin(),
     metadataSettings: database.getMetadataSettings(),
     organizationSettings: database.getOrganizationSettings()
   };
@@ -189,7 +260,16 @@ async function backfillMoviePosters(
 }
 
 function registerHandlers(): void {
-  ipcMain.handle("app:getState", async () => buildShellState());
+  ipcMain.handle("app:getState", async () => {
+    console.log("IPC app:getState start");
+    const state = buildShellState();
+    console.log("IPC app:getState done", {
+      gentleUnlocked: state.gentleUnlocked,
+      normalRoots: state.roots.normal.length,
+      gentleRoots: state.roots.gentle.length
+    });
+    return state;
+  });
 
   ipcMain.handle("settings:saveMetadata", async (_event, settings: MetadataSettings) => {
     database.setMetadataSettings(settings);
@@ -322,6 +402,15 @@ function registerHandlers(): void {
     return buildShellState();
   });
 
+  ipcMain.handle("library:removeRoot", async (_event, mode: LibraryMode, rootPath: string) => {
+    const roots = database.getRoots();
+    database.setRoots({
+      ...roots,
+      [mode]: roots[mode].filter((r) => r !== rootPath)
+    });
+    return buildShellState();
+  });
+
   ipcMain.handle(
     "movies:moveMode",
     async (_event, movieId: string, mode: LibraryMode) => {
@@ -352,6 +441,23 @@ function registerHandlers(): void {
     return {
       ok: true,
       message: "Gentle library unlocked for this session."
+    };
+  });
+
+  ipcMain.handle("auth:setGentlePin", async (_event, pin: string) => {
+    const normalizedPin = pin.trim();
+    if (!/^\d{4,8}$/.test(normalizedPin)) {
+      return {
+        ok: false,
+        message: "Library PIN must be 4 to 8 digits."
+      };
+    }
+
+    database.setGentlePin(normalizedPin);
+    gentleUnlocked = false;
+    return {
+      ok: true,
+      message: "Library PIN saved. Use it to unlock the gentle library in future sessions."
     };
   });
 }

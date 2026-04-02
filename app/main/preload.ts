@@ -31,12 +31,16 @@ const api = {
     ipcRenderer.invoke("movies:scan", mode),
   addLibraryRoot: (mode: LibraryMode): Promise<AppShellState> =>
     ipcRenderer.invoke("library:addRoot", mode),
+  removeLibraryRoot: (mode: LibraryMode, rootPath: string): Promise<AppShellState> =>
+    ipcRenderer.invoke("library:removeRoot", mode, rootPath),
   moveMovie: (movieId: string, mode: LibraryMode): Promise<MovieRecord> =>
     ipcRenderer.invoke("movies:moveMode", movieId, mode),
   moveMovies: (movieIds: string[], mode: LibraryMode): Promise<MovieRecord[]> =>
     ipcRenderer.invoke("movies:batchMoveMode", movieIds, mode),
   unlockGentle: (pin: string): Promise<{ ok: boolean; message: string }> =>
     ipcRenderer.invoke("auth:unlockGentle", pin),
+  setGentlePin: (pin: string): Promise<{ ok: boolean; message: string }> =>
+    ipcRenderer.invoke("auth:setGentlePin", pin),
   onScanProgress: (handler: (progress: ScanProgress) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, progress: ScanProgress) => {
       handler(progress);

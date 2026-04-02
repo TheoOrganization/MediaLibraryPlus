@@ -146,6 +146,13 @@ export class DatabaseClient {
     return row?.id ?? null;
   }
 
+  getMovieVideoIdBySourcePath(sourcePath: string): string | null {
+    const row = this.db
+      .prepare("SELECT video_id FROM movies WHERE source_path = ?")
+      .get(sourcePath) as { video_id: string | null } | undefined;
+    return row?.video_id ?? null;
+  }
+
   upsertMovie(movie: MovieInput): void {
     const now = new Date().toISOString();
     this.db
@@ -295,8 +302,17 @@ export class DatabaseClient {
     return Boolean(storedHash && storedHash === this.hashPin(pin));
   }
 
+  setGentlePin(pin: string): void {
+    this.setSetting("gentle_pin_hash", this.hashPin(pin));
+  }
+
   getStarterPinHint(): string {
     return STARTER_PIN;
+  }
+
+  usesStarterPin(): boolean {
+    const storedHash = this.getSetting("gentle_pin_hash");
+    return !storedHash || storedHash === this.hashPin(STARTER_PIN);
   }
 
   getMetadataSettings(): MetadataSettings {

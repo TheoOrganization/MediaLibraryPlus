@@ -1,1 +1,3 @@
 sandbox_mode = "danger-full-access"
+approval_mode = "never"
+# full_access removed; relying on sandbox_mode for access control

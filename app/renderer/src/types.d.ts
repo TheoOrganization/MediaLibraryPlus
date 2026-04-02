@@ -27,6 +27,7 @@ declare global {
       moveMovie: (movieId: string, mode: LibraryMode) => Promise<MovieRecord>;
       moveMovies: (movieIds: string[], mode: LibraryMode) => Promise<MovieRecord[]>;
       unlockGentle: (pin: string) => Promise<{ ok: boolean; message: string }>;
+      setGentlePin: (pin: string) => Promise<{ ok: boolean; message: string }>;
       onScanProgress: (handler: (progress: ScanProgress) => void) => () => void;
     };
   }

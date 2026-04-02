@@ -42,6 +42,7 @@ export interface AppShellState {
   gentleUnlocked: boolean;
   roots: LibraryRoots;
   starterPinHint: string;
+  usesStarterPin: boolean;
   metadataSettings: MetadataSettings;
   organizationSettings: OrganizationSettings;
 }
@@ -106,6 +107,7 @@ export interface OrganizationSettings {
 export interface ScanAutomationOptions {
   importOnlyCompleteVideos: boolean;
   importBetterQuality: boolean;
+  importOnlyJav: boolean;
   moveRename: boolean;
   scanAllSubfolders: boolean;
   resolveLongPath: boolean;

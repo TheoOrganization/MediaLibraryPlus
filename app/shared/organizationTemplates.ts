@@ -117,7 +117,7 @@ function cleanupRenderedValue(value: string): string {
     .replace(/\{\s*\}/g, "")
     .replace(/\s+-\s+-/g, "-")
     .replace(/\s+/g, " ")
-    .replace(/\s+([)\]])/g, "$1")
-    .replace(/([([])\s+/g, "$1")
+    .replace(/\s+(\)|\])/g, "$1")
+    .replace(/(\(|\[)\s+/g, "$1")
     .trim();
 }

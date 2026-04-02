@@ -4,6 +4,7 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   root: path.resolve(__dirname, "app/renderer"),
+  base: "./",
   plugins: [react()],
   server: {
     host: "127.0.0.1",

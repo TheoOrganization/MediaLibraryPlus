@@ -45,6 +45,8 @@ const popularSamples = [
 
 const activeScanStages = new Set(["preparing", "discovering", "processing"]);
 
+const MIN_DRAG_THRESHOLD = 5;
+
 const defaultMetadataDraft: MetadataSettings = {
   tmdbReadAccessToken: "",
   language: "en-US",
@@ -98,6 +100,36 @@ export function App() {
   const isScanning = Boolean(scanProgress && activeScanStages.has(scanProgress.stage));
   const progressPercent = getProgressPercent(scanProgress);
   const scanStageLabel = getScanStageLabel(scanProgress);
+
+  // Multi-select and workspace state
+  const [gridColumns, setGridColumns] = useState(() => {
+    const saved = localStorage.getItem("mla-grid-cols");
+    return saved ? Math.max(2, Math.min(6, Number(saved))) : 4;
+  });
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const lastClickedIdRef = useRef<string | null>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const dragStartRef = useRef<{
+    clientX: number;
+    clientY: number;
+    hasModifier: boolean;
+  } | null>(null);
+  const hasDraggedRef = useRef(false);
+  const [selectionBox, setSelectionBox] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const moviesRef = useRef(movies);
+  moviesRef.current = movies;
+  const activePageRef = useRef(activePage);
+  activePageRef.current = activePage;
+  const selectedMovieIdRef = useRef(selectedMovieId);
+  selectedMovieIdRef.current = selectedMovieId;
+  const gridColumnsRef = useRef(gridColumns);
+  gridColumnsRef.current = gridColumns;
+  const selectedIdSet = new Set(selectedIds);
   const organizationPreview = buildOrganizationPreview(
     organizationDraft,
     selectedMovie
@@ -480,6 +512,161 @@ export function App() {
     setOrganizationDraft(preset);
   }
 
+  function changeGridColumns(cols: number): void {
+    setGridColumns(cols);
+    localStorage.setItem("mla-grid-cols", String(cols));
+  }
+
+  // Drag-selection window listeners
+  useEffect(() => {
+    function onMouseMove(event: MouseEvent) {
+      if (!dragStartRef.current) return;
+
+      const start = dragStartRef.current;
+      const minX = Math.min(start.clientX, event.clientX);
+      const minY = Math.min(start.clientY, event.clientY);
+      const maxX = Math.max(start.clientX, event.clientX);
+      const maxY = Math.max(start.clientY, event.clientY);
+
+      if (maxX - minX < MIN_DRAG_THRESHOLD && maxY - minY < MIN_DRAG_THRESHOLD) return;
+
+      hasDraggedRef.current = true;
+      setSelectionBox({ left: minX, top: minY, width: maxX - minX, height: maxY - minY });
+
+      if (!gridRef.current) return;
+      const tiles = gridRef.current.querySelectorAll<HTMLElement>("[data-movie-id]");
+      const nextIds: string[] = [];
+      tiles.forEach((tile) => {
+        const rect = tile.getBoundingClientRect();
+        if (rect.left < maxX && rect.right > minX && rect.top < maxY && rect.bottom > minY) {
+          const movieId = tile.dataset.movieId;
+          if (movieId) nextIds.push(movieId);
+        }
+      });
+      setSelectedIds(nextIds);
+    }
+
+    function onMouseUp() {
+      if (dragStartRef.current && !hasDraggedRef.current && !dragStartRef.current.hasModifier) {
+        setSelectedIds([]);
+      }
+      dragStartRef.current = null;
+      hasDraggedRef.current = false;
+      setSelectionBox(null);
+    }
+
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+    return () => {
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+  }, []);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      const focused = document.activeElement;
+      const isTyping =
+        focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement;
+      if (isTyping) return;
+
+      const onLibrary = activePageRef.current === "library";
+
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") {
+        if (onLibrary && moviesRef.current.length > 0) {
+          event.preventDefault();
+          setSelectedIds(moviesRef.current.map((m) => m.id));
+        }
+        return;
+      }
+
+      if (event.key === "Escape" && onLibrary) {
+        event.preventDefault();
+        setSelectedIds([]);
+        return;
+      }
+
+      if (
+        onLibrary &&
+        ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)
+      ) {
+        event.preventDefault();
+        const all = moviesRef.current;
+        if (all.length === 0) return;
+        const curIdx = all.findIndex((m) => m.id === selectedMovieIdRef.current);
+        // If nothing is selected, start from the beginning
+        const safeIdx = curIdx < 0 ? 0 : curIdx;
+        const cols = gridColumnsRef.current;
+        let nextIdx: number;
+        if (event.key === "ArrowRight") {
+          nextIdx = (safeIdx + 1) % all.length;
+        } else if (event.key === "ArrowLeft") {
+          nextIdx = safeIdx === 0 ? all.length - 1 : safeIdx - 1;
+        } else if (event.key === "ArrowDown") {
+          // Stay in place when already on the last row
+          const candidate = safeIdx + cols;
+          nextIdx = candidate < all.length ? candidate : safeIdx;
+        } else {
+          // ArrowUp — stay in place when already on the first row
+          const candidate = safeIdx - cols;
+          nextIdx = candidate >= 0 ? candidate : safeIdx;
+        }
+        const next = all[nextIdx];
+        setSelectedMovieId(next.id);
+        if (event.shiftKey && curIdx >= 0 && nextIdx !== safeIdx) {
+          const [from, to] = safeIdx < nextIdx ? [safeIdx, nextIdx] : [nextIdx, safeIdx];
+          const rangeIds = all.slice(from, to + 1).map((m) => m.id);
+          setSelectedIds((prev) => Array.from(new Set([...prev, ...rangeIds])));
+        } else if (!event.shiftKey) {
+          setSelectedIds([next.id]);
+        }
+        lastClickedIdRef.current = next.id;
+        if (gridRef.current) {
+          const tile = gridRef.current.querySelector<HTMLElement>(
+            `[data-movie-id="${CSS.escape(next.id)}"]`
+          );
+          tile?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        }
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  function handleGridMouseDown(event: React.MouseEvent<HTMLDivElement>): void {
+    const target = event.target as HTMLElement;
+    if (target.closest("button") || target.closest("label") || target.closest("input")) return;
+    event.preventDefault();
+    hasDraggedRef.current = false;
+    dragStartRef.current = {
+      clientX: event.clientX,
+      clientY: event.clientY,
+      hasModifier: event.shiftKey || event.ctrlKey || event.metaKey
+    };
+  }
+
+  function handleTileClick(movie: MovieRecord, event: React.MouseEvent): void {
+    if (event.ctrlKey || event.metaKey) {
+      toggleSelected(movie.id);
+      lastClickedIdRef.current = movie.id;
+    } else if (event.shiftKey && lastClickedIdRef.current) {
+      const lastIdx = moviesRef.current.findIndex((m) => m.id === lastClickedIdRef.current);
+      const thisIdx = moviesRef.current.findIndex((m) => m.id === movie.id);
+      if (lastIdx !== -1 && thisIdx !== -1) {
+        const [start, end] =
+          lastIdx < thisIdx ? [lastIdx, thisIdx] : [thisIdx, lastIdx];
+        const rangeIds = moviesRef.current.slice(start, end + 1).map((m) => m.id);
+        setSelectedIds((prev) => Array.from(new Set([...prev, ...rangeIds])));
+      }
+    } else {
+      setSelectedMovieId(movie.id);
+      setSelectedIds([movie.id]);
+      lastClickedIdRef.current = movie.id;
+    }
+  }
+
   if (!desktopApi) {
     return (
       <div className="loading-shell">
@@ -494,50 +681,60 @@ export function App() {
 
   return (
     <div className="app-shell">
-      <aside className="sidebar">
-        <div>
-          <p className="eyebrow">Electron Desktop</p>
-          <h1>MLA+</h1>
-          <p className="sidebar-copy">
-            Local-first media management with Electron main process logic, React
-            renderer pages, SQLite storage, and room for FFmpeg automation.
-          </p>
-        </div>
+      <aside className={sidebarCollapsed ? "sidebar collapsed" : "sidebar"}>
+        <button
+          aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          className="sidebar-toggle"
+          onClick={() => setSidebarCollapsed((v) => !v)}
+          type="button"
+        >
+          {sidebarCollapsed ? "›" : "‹"}
+        </button>
+        <div className="sidebar-inner">
+          <div>
+            <p className="eyebrow">Electron Desktop</p>
+            <h1>MLA+</h1>
+            <p className="sidebar-copy">
+              Local-first media management with Electron main process logic, React
+              renderer pages, SQLite storage, and room for FFmpeg automation.
+            </p>
+          </div>
 
-        <nav className="nav">
-          {pages.map((page) => (
+          <nav className="nav">
+            {pages.map((page) => (
+              <button
+                key={page.id}
+                className={page.id === activePage ? "nav-link active" : "nav-link"}
+                onClick={() => setActivePage(page.id)}
+                type="button"
+              >
+                {page.label}
+              </button>
+            ))}
+          </nav>
+
+          <section className="sidebar-showcase">
+            <div className="sidebar-showcase-header">
+              <p className="eyebrow">Popular picks</p>
+              <span>Sample posters</span>
+            </div>
+            <div className="sidebar-poster-grid">
+              {popularSamples.slice(0, 4).map((sample) => (
+                <SamplePosterCard key={sample.title} sample={sample} small />
+              ))}
+            </div>
+          </section>
+
+          <div className="sidebar-footer">
             <button
-              key={page.id}
-              className={page.id === activePage ? "nav-link active" : "nav-link"}
-              onClick={() => setActivePage(page.id)}
+              className="ghost-button"
+              onClick={() => setShowPinPrompt(true)}
               type="button"
             >
-              {page.label}
+              Gentle vault
             </button>
-          ))}
-        </nav>
-
-        <section className="sidebar-showcase">
-          <div className="sidebar-showcase-header">
-            <p className="eyebrow">Popular picks</p>
-            <span>Sample posters</span>
+            <p className="status-note">{statusMessage}</p>
           </div>
-          <div className="sidebar-poster-grid">
-            {popularSamples.slice(0, 4).map((sample) => (
-              <SamplePosterCard key={sample.title} sample={sample} small />
-            ))}
-          </div>
-        </section>
-
-        <div className="sidebar-footer">
-          <button
-            className="ghost-button"
-            onClick={() => setShowPinPrompt(true)}
-            type="button"
-          >
-            Gentle vault
-          </button>
-          <p className="status-note">{statusMessage}</p>
         </div>
       </aside>
 
@@ -716,6 +913,18 @@ export function App() {
                   <h3>Batch-safe local file control</h3>
                 </div>
                 <div className="inline-actions">
+                  <div className="columns-control">
+                    <span>Columns</span>
+                    <input
+                      max={6}
+                      min={2}
+                      onChange={(event) => changeGridColumns(Number(event.target.value))}
+                      step={1}
+                      type="range"
+                      value={gridColumns}
+                    />
+                    <span className="columns-value">{gridColumns}</span>
+                  </div>
                   <button
                     className="secondary-button"
                     disabled={isScanning}
@@ -766,17 +975,27 @@ export function App() {
               </div>
 
               <div className="library-layout">
-                <div className="movie-grid">
+                <div
+                  className="movie-grid"
+                  onMouseDown={handleGridMouseDown}
+                  ref={gridRef}
+                  style={{ "--cols": gridColumns } as React.CSSProperties}
+                >
                   {movies.map((movie) => (
                     <article
-                      className={
-                        movie.id === selectedMovieId ? "movie-tile active" : "movie-tile"
-                      }
+                      className={[
+                        "movie-tile",
+                        movie.id === selectedMovieId ? "active" : "",
+                        selectedIdSet.has(movie.id) ? "selected" : ""
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
+                      data-movie-id={movie.id}
                       key={movie.id}
                     >
                       <label className="tile-check">
                         <input
-                          checked={selectedIds.includes(movie.id)}
+                          checked={selectedIdSet.has(movie.id)}
                           onChange={() => toggleSelected(movie.id)}
                           type="checkbox"
                         />
@@ -784,7 +1003,7 @@ export function App() {
                       </label>
                       <button
                         className="tile-body"
-                        onClick={() => setSelectedMovieId(movie.id)}
+                        onClick={(event) => handleTileClick(movie, event)}
                         type="button"
                       >
                         <PosterVisual movie={movie} />
@@ -1379,6 +1598,18 @@ export function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {selectionBox && (
+        <div
+          className="selection-box"
+          style={{
+            height: selectionBox.height,
+            left: selectionBox.left,
+            top: selectionBox.top,
+            width: selectionBox.width
+          }}
+        />
       )}
     </div>
   );

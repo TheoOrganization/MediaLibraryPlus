@@ -64,19 +64,69 @@ code {
 }
 
 .app-shell {
-  display: grid;
-  grid-template-columns: 320px 1fr;
+  display: flex;
   min-height: 100vh;
 }
 
 .sidebar {
+  width: 320px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--line);
+  background: linear-gradient(180deg, rgba(10, 12, 16, 0.95), rgba(10, 12, 16, 0.82));
+  backdrop-filter: blur(18px);
+  overflow: hidden;
+  transition: width 300ms cubic-bezier(0.4, 0, 0.2, 1);
+  position: relative;
+}
+
+.sidebar.collapsed {
+  width: 44px;
+}
+
+.sidebar-toggle {
+  position: absolute;
+  top: 1rem;
+  right: 0.5rem;
+  z-index: 10;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 200ms ease, color 200ms ease, transform 200ms ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sidebar-toggle:hover {
+  background: rgba(255, 122, 61, 0.18);
+  color: var(--primary);
+  transform: scale(1.1);
+}
+
+.sidebar-inner {
+  flex: 1;
   padding: 2rem;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  border-right: 1px solid var(--line);
-  background: linear-gradient(180deg, rgba(10, 12, 16, 0.95), rgba(10, 12, 16, 0.82));
-  backdrop-filter: blur(18px);
+  opacity: 1;
+  transition: opacity 200ms ease;
+  min-width: 280px;
+  overflow-y: auto;
+}
+
+.sidebar.collapsed .sidebar-inner {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .sidebar h1,
@@ -121,9 +171,12 @@ code {
   border: 0;
   border-radius: 18px;
   transition:
-    transform 180ms ease,
-    box-shadow 180ms ease,
-    background 180ms ease;
+    transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    box-shadow 240ms ease,
+    background 240ms ease,
+    color 240ms ease,
+    border-color 240ms ease,
+    opacity 240ms ease;
 }
 
 .poster-card,
@@ -141,8 +194,14 @@ code {
 
 .nav-link:hover,
 .nav-link.active {
-  background: rgba(255, 255, 255, 0.06);
-  transform: translateX(4px);
+  background: rgba(255, 255, 255, 0.08);
+  transform: translateX(6px);
+}
+
+.nav-link.active {
+  background: rgba(255, 255, 255, 0.1);
+  border-left: 3px solid var(--primary);
+  padding-left: calc(1.05rem - 3px);
 }
 
 .sidebar-footer {
@@ -171,6 +230,8 @@ code {
 }
 
 .content {
+  flex: 1;
+  min-width: 0;
   padding: 1.75rem;
   display: grid;
   gap: 1.5rem;
@@ -492,7 +553,7 @@ code {
 
 .movie-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr));
   gap: 0.9rem;
 }
 
@@ -508,6 +569,16 @@ code {
 .movie-tile.active {
   border-color: rgba(255, 122, 61, 0.4);
   box-shadow: 0 12px 32px rgba(255, 122, 61, 0.18);
+}
+
+.movie-tile.selected {
+  border-color: rgba(108, 198, 187, 0.5);
+  box-shadow: 0 8px 24px rgba(108, 198, 187, 0.18);
+}
+
+.movie-tile.active.selected {
+  border-color: rgba(255, 122, 61, 0.55);
+  box-shadow: 0 12px 36px rgba(255, 122, 61, 0.22), 0 0 0 2px rgba(108, 198, 187, 0.35);
 }
 
 .tile-check {
@@ -743,15 +814,51 @@ code {
   gap: 1rem;
 }
 
+.selection-box {
+  position: fixed;
+  pointer-events: none;
+  border: 1px solid rgba(108, 198, 187, 0.65);
+  background: rgba(108, 198, 187, 0.1);
+  border-radius: 6px;
+  z-index: 200;
+}
+
+.columns-control {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--muted);
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+
+.columns-control input[type="range"] {
+  width: 80px;
+  accent-color: var(--secondary);
+  cursor: pointer;
+}
+
+.columns-control .columns-value {
+  min-width: 1.4rem;
+  text-align: center;
+  color: var(--secondary);
+  font-weight: 600;
+}
+
 @media (max-width: 1100px) {
   .app-shell {
-    grid-template-columns: 1fr;
+    flex-direction: column;
   }
 
   .sidebar {
+    width: 100%;
     border-right: 0;
     border-bottom: 1px solid var(--line);
-    gap: 1.5rem;
+  }
+
+  .sidebar.collapsed {
+    width: 100%;
+    max-height: 44px;
   }
 
   .library-layout,
@@ -768,7 +875,7 @@ code {
 
 @media (max-width: 720px) {
   .content,
-  .sidebar {
+  .sidebar-inner {
     padding: 1rem;
   }
 

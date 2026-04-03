@@ -2,6 +2,7 @@ import {
   startTransition,
   useDeferredValue,
   useEffect,
+  useMemo,
   useRef,
   useState
 } from "react";
@@ -11,7 +12,9 @@ import type {
   LibraryMode,
   MetadataSettings,
   MovieRecord,
+  OnlineSubtitleResult,
   OrganizationSettings,
+  PlayerSettings,
   PosterBackfillSummary,
   ScanAutomationOptions,
   ScanProgress,
@@ -31,6 +34,7 @@ const pages: { id: AppPage; label: string }[] = [
   { id: "library", label: "Library" },
   { id: "search", label: "Search" },
   { id: "actresses", label: "Actresses" },
+  { id: "player", label: "▶ Player" },
   { id: "settings", label: "Settings" }
 ];
 
@@ -61,7 +65,8 @@ const defaultOrganizationDraft: OrganizationSettings = {
 const defaultScanOptions: ScanAutomationOptions = {
   importOnlyCompleteVideos: true,
   importBetterQuality: true,
-  moveRename: true,
+  moveRename: false,
+  copyToLibrary: false,
   scanAllSubfolders: true,
   resolveLongPath: true,
   autoConvertToMp4: false,
@@ -74,13 +79,20 @@ export function App() {
   const desktopApi = window.desktopApi;
   const [appState, setAppState] = useState<AppShellState | null>(null);
   const [movies, setMovies] = useState<MovieRecord[]>([]);
+  const [movieTotalCount, setMovieTotalCount] = useState(0);
+  const [movieLoadOffset, setMovieLoadOffset] = useState(0);
+  const PAGE_SIZE = 200;
   const [activePage, setActivePage] = useState<AppPage>("home");
   const [selectedMovieId, setSelectedMovieId] = useState<string | null>(null);
+  const [sortMode, setSortMode] = useState<
+    "actress" | "import-date" | "dvd-id" | "actress-age" | "recent-add" | "oldest" | "newest"
+  >("recent-add");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [searchInput, setSearchInput] = useState("");
   const [statusMessage, setStatusMessage] = useState("Preparing local library...");
   const [showPinPrompt, setShowPinPrompt] = useState(false);
   const [showScanOptionsPrompt, setShowScanOptionsPrompt] = useState(false);
+  const [pendingScanMode, setPendingScanMode] = useState<LibraryMode>("normal");
   const [pinInput, setPinInput] = useState("");
   const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
   const [lastScanSummary, setLastScanSummary] = useState<ScanSummary | null>(null);
@@ -96,17 +108,95 @@ export function App() {
   );
   const posterWarmupRef = useRef<Set<string>>(new Set());
   const deferredSearch = useDeferredValue(searchInput);
+  const [contextMenu, setContextMenu] = useState<{
+    movie: MovieRecord;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [selectedActress, setSelectedActress] = useState<string | null>(null);
+  const [actressPhotos, setActressPhotos] = useState<Record<string, string>>({});
+  const [isRefreshingActressPhotos, setIsRefreshingActressPhotos] = useState(false);
+  const [allMoviesPool, setAllMoviesPool] = useState<MovieRecord[]>([]);
+  const [actressModeFilter, setActressModeFilter] = useState<"all" | "normal" | "gentle">("all");
+
+  // ── Player state ──────────────────────────────────────────────────────────
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [playerMovieId, setPlayerMovieId] = useState<string | null>(null);
+  const [playerFileUrl, setPlayerFileUrl] = useState<string | null>(null);
+  const [playerPlaying, setPlayerPlaying] = useState(false);
+  const [playerVolume, setPlayerVolume] = useState(1);
+  const [playerMuted, setPlayerMuted] = useState(false);
+  const [playerCurrentTime, setPlayerCurrentTime] = useState(0);
+  const [playerDuration, setPlayerDuration] = useState(0);
+  const [playerSubtitles, setPlayerSubtitles] = useState<OnlineSubtitleResult[]>([]);
+  const [playerSubTrackUrl, setPlayerSubTrackUrl] = useState<string | null>(null);
+  const [playerSubLoading, setPlayerSubLoading] = useState(false);
+  const [playerSubSearching, setPlayerSubSearching] = useState(false);
+  const [playerShowSubPanel, setPlayerShowSubPanel] = useState(false);
+  const [playerSettings, setPlayerSettings] = useState<PlayerSettings>({
+    defaultVolume: 1, subtitleFontSize: 20, subtitleColor: "#ffffff",
+    autoPlayNext: false, rememberPosition: true
+  });
+  const [playerShowMovieList, setPlayerShowMovieList] = useState(false);
   const selectedMovie = movies.find((movie) => movie.id === selectedMovieId) ?? null;
+  const sortedMovies = useMemo(() => [...movies].sort((a, b) => {
+    switch (sortMode) {
+      case "actress":
+        return (a.actresses[0] ?? "").localeCompare(b.actresses[0] ?? "");
+      case "actress-age":
+        return (b.actresses[0] ?? "").localeCompare(a.actresses[0] ?? "");
+      case "import-date":
+        return a.updatedAt.localeCompare(b.updatedAt);
+      case "recent-add":
+        return b.updatedAt.localeCompare(a.updatedAt);
+      case "dvd-id":
+        return (a.videoId ?? "").localeCompare(b.videoId ?? "");
+      case "oldest":
+        return (a.year ?? 9999) - (b.year ?? 9999);
+      case "newest":
+        return (b.year ?? 0) - (a.year ?? 0);
+      default:
+        return 0;
+    }
+  }), [movies, sortMode]);
   const isScanning = Boolean(scanProgress && activeScanStages.has(scanProgress.stage));
+  isScanningRef.current = isScanning;
   const progressPercent = getProgressPercent(scanProgress);
   const scanStageLabel = getScanStageLabel(scanProgress);
 
   // Multi-select and workspace state
   const [gridColumns, setGridColumns] = useState(() => {
     const saved = localStorage.getItem("mla-grid-cols");
-    return saved ? Math.max(2, Math.min(6, Number(saved))) : 4;
+    return saved ? Math.max(3, Math.min(8, Number(saved))) : 4;
   });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState(320);
+  const sidebarDragRef = useRef<{ startX: number; startWidth: number } | null>(null);
+
+  function handleSidebarDragStart(event: React.MouseEvent) {
+    if (sidebarCollapsed) return;
+    sidebarDragRef.current = { startX: event.clientX, startWidth: sidebarWidth };
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+
+    function onMove(e: MouseEvent) {
+      if (!sidebarDragRef.current) return;
+      const delta = e.clientX - sidebarDragRef.current.startX;
+      const next = Math.max(180, Math.min(560, sidebarDragRef.current.startWidth + delta));
+      setSidebarWidth(next);
+    }
+
+    function onUp() {
+      sidebarDragRef.current = null;
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    }
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  }
   const lastClickedIdRef = useRef<string | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const dragStartRef = useRef<{
@@ -129,6 +219,10 @@ export function App() {
   selectedMovieIdRef.current = selectedMovieId;
   const gridColumnsRef = useRef(gridColumns);
   gridColumnsRef.current = gridColumns;
+  // Track last imported count for real-time scan refresh
+  const lastScanImportedRef = useRef(0);
+  const scanRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isScanningRef = useRef(false);
   const selectedIdSet = new Set(selectedIds);
   const organizationPreview = buildOrganizationPreview(
     organizationDraft,
@@ -155,6 +249,7 @@ export function App() {
       if (progress.stage === "preparing") {
         setRecentProcessedFiles([]);
         setLastScanSummary(null);
+        lastScanImportedRef.current = 0;
       }
 
       if (progress.currentFile) {
@@ -164,6 +259,22 @@ export function App() {
             8
           )
         );
+      }
+
+      // Real-time movie list refresh: whenever new movies are imported, refresh (throttled to every 3s)
+      const newImported = progress.imported ?? 0;
+      if (newImported > lastScanImportedRef.current) {
+        lastScanImportedRef.current = newImported;
+        if (scanRefreshTimerRef.current) clearTimeout(scanRefreshTimerRef.current);
+        scanRefreshTimerRef.current = setTimeout(() => {
+          void refreshMovies();
+        }, 3000);
+      }
+
+      // On scan end, do a final immediate refresh
+      if (progress.stage === "completed" || progress.stage === "cancelled") {
+        if (scanRefreshTimerRef.current) clearTimeout(scanRefreshTimerRef.current);
+        void refreshMovies();
       }
     });
 
@@ -177,17 +288,72 @@ export function App() {
       return;
     }
 
+    // Reset to page 0 whenever search or gentle-lock changes
+    setMovieLoadOffset(0);
     void refreshMovies(deferredSearch);
   }, [desktopApi, appState?.gentleUnlocked, deferredSearch]);
 
+  // ── Keyboard shortcuts ───────────────────────────────────────────────────
   useEffect(() => {
-    if (!desktopApi || isScanning || movies.length === 0) {
+    function handleKeyDown(e: KeyboardEvent): void {
+      // Ignore when typing in an input/textarea
+      const tag = (e.target as HTMLElement).tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+      // F5 or Ctrl+R → Scan saved folders
+      if (e.key === "F5" || (e.ctrlKey && e.key === "r")) {
+        e.preventDefault();
+        void handleScanSaved();
+        return;
+      }
+      // Ctrl+Shift+N → Scan new Normal folder
+      if (e.ctrlKey && e.shiftKey && e.key === "N") {
+        e.preventDefault();
+        openScanOptions("normal");
+        return;
+      }
+      // Ctrl+Shift+G → Scan new Gentle folder
+      if (e.ctrlKey && e.shiftKey && e.key === "G") {
+        e.preventDefault();
+        openScanOptions("gentle");
+        return;
+      }
+      // Escape → close modals / context menu
+      if (e.key === "Escape") {
+        setContextMenu(null);
+        setShowScanOptionsPrompt(false);
+        setShowPinPrompt(false);
+        setPlayerShowSubPanel(false);
+        setPlayerShowMovieList(false);
+        return;
+      }
+      // Number keys 1–5 → switch pages
+      if (!e.ctrlKey && !e.altKey && !e.shiftKey) {
+        const pageMap: Record<string, AppPage> = {
+          "1": "home", "2": "library", "3": "search",
+          "4": "actresses", "5": "player", "6": "settings"
+        };
+        if (pageMap[e.key]) {
+          setActivePage(pageMap[e.key]);
+          return;
+        }
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [desktopApi, appState, isScanning]);
+
+  useEffect(() => {
+    if (!desktopApi || isScanning) {
       return;
     }
 
-    const missingPosterIds = movies
+    const all = moviesRef.current;
+    if (all.length === 0) return;
+
+    const missingPosterIds = all
       .filter((movie) => !movie.posterUrl && !posterWarmupRef.current.has(movie.id))
-      .slice(0, 12)
       .map((movie) => movie.id);
 
     if (missingPosterIds.length === 0) {
@@ -202,47 +368,233 @@ export function App() {
       .ensureMoviePosters(missingPosterIds)
       .then(async (summary) => {
         if (summary.updated > 0) {
-          await refreshMovies(deferredSearch);
+          await refreshPostersOnly();
         }
       })
       .catch(() => undefined);
-  }, [desktopApi, movies, isScanning, deferredSearch]);
+  }, [desktopApi, isScanning]);
+
+  // Try to extract actress name from the parent folder of the file path
+  function inferActressFromPath(sourcePath: string): string | null {
+    const parts = sourcePath.replace(/\\/g, "/").split("/").filter(Boolean);
+    if (parts.length < 2) return null;
+    const parent = parts[parts.length - 2];
+    // Skip generic/drive root names
+    const generic = new Set([
+      "movies", "videos", "media", "library", "normal", "gentle",
+      "downloads", "desktop", "users", "documents", "c:", "d:", "e:", "f:"
+    ]);
+    if (generic.has(parent.toLowerCase())) return null;
+    // Skip if it looks like a drive letter or very short segment
+    if (parent.length <= 2) return null;
+    return parent;
+  }
+
+  function srtToVtt(srt: string): string {
+    return "WEBVTT\n\n" + srt
+      .replace(/\r\n/g, "\n")
+      .replace(/^\d+\n/gm, "")
+      .replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, "$1.$2")
+      .trim();
+  }
+
+  function formatTime(seconds: number): string {
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    const s = Math.floor(seconds % 60);
+    return h > 0
+      ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
+      : `${m}:${String(s).padStart(2, "0")}`;
+  }
 
   const actressDirectory = (() => {
-    const counts = new Map<string, number>();
-    for (const movie of movies) {
-      for (const actress of movie.actresses) {
-        counts.set(actress, (counts.get(actress) ?? 0) + 1);
+    const pool = allMoviesPool.length > 0 ? allMoviesPool : movies;
+    const filtered = actressModeFilter === "all"
+      ? pool
+      : pool.filter((m) => m.libraryMode === actressModeFilter);
+    const data = new Map<string, { count: number; posterUrl: string | null; movieIds: string[]; inferred: boolean; modes: Set<LibraryMode> }>();
+    for (const movie of filtered) {
+      const actresses =
+        movie.actresses.length > 0
+          ? movie.actresses
+          : (() => {
+              const inferred = inferActressFromPath(movie.sourcePath);
+              return inferred ? [inferred] : [];
+            })();
+      const inferred = movie.actresses.length === 0;
+      for (const actress of actresses) {
+        const entry = data.get(actress) ?? { count: 0, posterUrl: null, movieIds: [], inferred, modes: new Set() };
+        entry.count += 1;
+        entry.movieIds.push(movie.id);
+        entry.modes.add(movie.libraryMode);
+        const dedicatedPhoto = actressPhotos[actress] ?? null;
+        if (!entry.posterUrl) {
+          entry.posterUrl = dedicatedPhoto ?? movie.posterUrl ?? null;
+        } else if (dedicatedPhoto) {
+          entry.posterUrl = dedicatedPhoto;
+        }
+        data.set(actress, entry);
       }
     }
-    return Array.from(counts.entries())
-      .sort((left, right) => right[1] - left[1])
-      .slice(0, 12);
+    return Array.from(data.entries())
+      .map(([name, info]) => ({
+        name,
+        count: info.count,
+        posterUrl: actressPhotos[name] ?? info.posterUrl,
+        movieIds: info.movieIds,
+        inferred: info.inferred,
+        modes: Array.from(info.modes) as LibraryMode[]
+      }))
+      .sort((a, b) => b.count - a.count);
   })();
 
   async function bootstrap(): Promise<void> {
-    if (!desktopApi) {
-      return;
-    }
+    if (!desktopApi) return;
 
     const shellState = await desktopApi.getAppState();
     setAppState(shellState);
     setMetadataDraft(shellState.metadataSettings);
     setOrganizationDraft(shellState.organizationSettings);
-    setStatusMessage("Desktop shell ready. Choose a media folder and scan it.");
+
+    // Load first page of movies immediately
+    try {
+      const [firstPage, total] = await Promise.all([
+        desktopApi.listMovies(undefined, PAGE_SIZE, 0),
+        desktopApi.countMovies()
+      ]);
+      startTransition(() => {
+        setMovies(firstPage);
+        setMovieTotalCount(total);
+        setMovieLoadOffset(firstPage.length);
+        if (firstPage.length > 0) setSelectedMovieId(firstPage[0].id);
+      });
+      setStatusMessage(
+        total > 0
+          ? `Library ready — ${total} movie${total === 1 ? "" : "s"} total, showing first ${firstPage.length}.`
+          : "Desktop shell ready. Choose a media folder and scan it."
+      );
+    } catch {
+      setStatusMessage("Desktop shell ready. Choose a media folder and scan it.");
+    }
+
+    // Load all movies pool for actress directory in background
+    try {
+      const allMovies = await desktopApi.listAllMovies();
+      setAllMoviesPool(allMovies);
+    } catch { /* not critical */ }
+
+    // Load cached actress photos
+    try {
+      const photos = await desktopApi.getActressPhotos();
+      setActressPhotos(photos);
+    } catch { /* not critical */ }
+
+    // Load player settings
+    try {
+      const ps = await desktopApi.playerGetSettings();
+      setPlayerSettings(ps);
+      setPlayerVolume(ps.defaultVolume);
+    } catch { /* not critical */ }
   }
 
-  async function refreshMovies(query?: string): Promise<void> {
+  async function loadMovieIntoPlayer(movie: MovieRecord): Promise<void> {
+    if (!desktopApi) return;
+    setPlayerMovieId(movie.id);
+    setPlayerSubTrackUrl(null);
+    setPlayerSubtitles([]);
+    setPlayerCurrentTime(0);
+    setPlayerDuration(0);
+    setPlayerPlaying(false);
+    const fileUrl = await desktopApi.playerGetFileUrl(movie.sourcePath);
+    setPlayerFileUrl(fileUrl);
+    // Auto-search subtitles if movie has a video ID
+    if (movie.videoId) {
+      setPlayerSubSearching(true);
+      try {
+        const subs = await desktopApi.playerFetchSubtitles(movie.videoId);
+        setPlayerSubtitles(subs);
+      } catch { /* ignore */ }
+      setPlayerSubSearching(false);
+    }
+    // Auto-load first local subtitle if available
+    if (movie.subtitles.length > 0 && desktopApi) {
+      const localSub = movie.subtitles[0];
+      try {
+        const content = await desktopApi.playerDownloadSubtitle(`file:///${localSub.path.replace(/\\/g, "/")}`);
+        if (content) applySubtitle(content);
+      } catch { /* ignore */ }
+    }
+  }
+
+  function applySubtitle(srtContent: string): void {
+    const vtt = srtToVtt(srtContent);
+    const blob = new Blob([vtt], { type: "text/vtt" });
+    const url = URL.createObjectURL(blob);
+    setPlayerSubTrackUrl(url);
+  }
+
+  async function handleDownloadSubtitle(sub: OnlineSubtitleResult): Promise<void> {
+    if (!desktopApi) return;
+    setPlayerSubLoading(true);
+    try {
+      const content = await desktopApi.playerDownloadSubtitle(sub.downloadUrl);
+      if (content) {
+        applySubtitle(content);
+        setPlayerShowSubPanel(false);
+      }
+    } catch { /* ignore */ }
+    setPlayerSubLoading(false);
+  }
+
+  async function refreshMovies(query?: string, append = false): Promise<void> {
+    if (!desktopApi) return;
+
+    const offset = append ? movieLoadOffset : 0;
+    const [nextMovies, total] = await Promise.all([
+      desktopApi.listMovies(query, PAGE_SIZE, offset),
+      append ? Promise.resolve(movieTotalCount) : desktopApi.countMovies(query)
+    ]);
+
+    startTransition(() => {
+      setMovies((prev) => (append ? [...prev, ...nextMovies] : nextMovies));
+      if (!append) {
+        setMovieTotalCount(total);
+        setMovieLoadOffset(nextMovies.length);
+      } else {
+        setMovieLoadOffset((prev) => prev + nextMovies.length);
+      }
+      if (!selectedMovieIdRef.current && nextMovies.length > 0) {
+        setSelectedMovieId(nextMovies[0].id);
+      }
+      if (!append && nextMovies.length === 0 && !isScanningRef.current) {
+        const libraryPages = new Set(["library", "search"]);
+        setActivePage((current) => (libraryPages.has(current) ? "home" : current));
+      }
+    });
+  }
+
+  async function loadMoreMovies(): Promise<void> {
+    if (!desktopApi) return;
+    await refreshMovies(deferredSearch, true);
+  }
+
+  async function refreshPostersOnly(): Promise<void> {
     if (!desktopApi) {
       return;
     }
 
-    const nextMovies = await desktopApi.listMovies(query);
+    // Only fetch posters for movies currently in view (current page)
+    const movieIds = moviesRef.current.map((m) => m.id);
+    if (movieIds.length === 0) return;
+
+    const nextMovies = await desktopApi.listMovies(deferredSearch, movieIds.length, 0);
     startTransition(() => {
-      setMovies(nextMovies);
-      if (!selectedMovieId && nextMovies.length > 0) {
-        setSelectedMovieId(nextMovies[0].id);
-      }
+      setMovies((current) => {
+        const posterMap = new Map(nextMovies.map((m) => [m.id, m.posterUrl]));
+        return current.map((movie) =>
+          posterMap.has(movie.id) ? { ...movie, posterUrl: posterMap.get(movie.id) } : movie
+        );
+      });
     });
   }
 
@@ -287,6 +639,7 @@ export function App() {
       return;
     }
 
+    setPendingScanMode(mode);
     setScanOptionsDraft((current) => ({
       ...current,
       addToNormalModeLibrary: mode === "normal",
@@ -415,7 +768,7 @@ export function App() {
     try {
       const summary = await desktopApi.refreshMoviePosters(targetIds);
       if (summary.updated > 0) {
-        await refreshMovies(deferredSearch);
+        await refreshPostersOnly();
       }
 
       setStatusMessage(buildPosterRefreshMessage(summary));
@@ -513,8 +866,9 @@ export function App() {
   }
 
   function changeGridColumns(cols: number): void {
-    setGridColumns(cols);
-    localStorage.setItem("mla-grid-cols", String(cols));
+    const clamped = Math.max(3, Math.min(8, cols));
+    setGridColumns(clamped);
+    localStorage.setItem("mla-grid-cols", String(clamped));
   }
 
   // Drag-selection window listeners
@@ -587,47 +941,8 @@ export function App() {
         return;
       }
 
-      if (
-        onLibrary &&
-        ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)
-      ) {
+      if (onLibrary && ["ArrowUp", "ArrowDown"].includes(event.key)) {
         event.preventDefault();
-        const all = moviesRef.current;
-        if (all.length === 0) return;
-        const curIdx = all.findIndex((m) => m.id === selectedMovieIdRef.current);
-        // If nothing is selected, start from the beginning
-        const safeIdx = curIdx < 0 ? 0 : curIdx;
-        const cols = gridColumnsRef.current;
-        let nextIdx: number;
-        if (event.key === "ArrowRight") {
-          nextIdx = (safeIdx + 1) % all.length;
-        } else if (event.key === "ArrowLeft") {
-          nextIdx = safeIdx === 0 ? all.length - 1 : safeIdx - 1;
-        } else if (event.key === "ArrowDown") {
-          // Stay in place when already on the last row
-          const candidate = safeIdx + cols;
-          nextIdx = candidate < all.length ? candidate : safeIdx;
-        } else {
-          // ArrowUp — stay in place when already on the first row
-          const candidate = safeIdx - cols;
-          nextIdx = candidate >= 0 ? candidate : safeIdx;
-        }
-        const next = all[nextIdx];
-        setSelectedMovieId(next.id);
-        if (event.shiftKey && curIdx >= 0 && nextIdx !== safeIdx) {
-          const [from, to] = safeIdx < nextIdx ? [safeIdx, nextIdx] : [nextIdx, safeIdx];
-          const rangeIds = all.slice(from, to + 1).map((m) => m.id);
-          setSelectedIds((prev) => Array.from(new Set([...prev, ...rangeIds])));
-        } else if (!event.shiftKey) {
-          setSelectedIds([next.id]);
-        }
-        lastClickedIdRef.current = next.id;
-        if (gridRef.current) {
-          const tile = gridRef.current.querySelector<HTMLElement>(
-            `[data-movie-id="${CSS.escape(next.id)}"]`
-          );
-          tile?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-        }
       }
     }
 
@@ -661,7 +976,6 @@ export function App() {
         setSelectedIds((prev) => Array.from(new Set([...prev, ...rangeIds])));
       }
     } else {
-      setSelectedMovieId(movie.id);
       setSelectedIds([movie.id]);
       lastClickedIdRef.current = movie.id;
     }
@@ -681,7 +995,10 @@ export function App() {
 
   return (
     <div className="app-shell">
-      <aside className={sidebarCollapsed ? "sidebar collapsed" : "sidebar"}>
+      <aside
+        className={sidebarCollapsed ? "sidebar collapsed" : "sidebar"}
+        style={sidebarCollapsed ? undefined : { width: sidebarWidth }}
+      >
         <button
           aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
           className="sidebar-toggle"
@@ -701,29 +1018,23 @@ export function App() {
           </div>
 
           <nav className="nav">
-            {pages.map((page) => (
-              <button
-                key={page.id}
-                className={page.id === activePage ? "nav-link active" : "nav-link"}
-                onClick={() => setActivePage(page.id)}
-                type="button"
-              >
-                {page.label}
-              </button>
-            ))}
+            {pages.map((page) => {
+              const requiresLibrary = page.id === "library" || page.id === "search";
+              const isDisabled = requiresLibrary && movies.length === 0;
+              return (
+                <button
+                  key={page.id}
+                  className={page.id === activePage ? "nav-link active" : "nav-link"}
+                  onClick={() => { if (!isDisabled) { setActivePage(page.id); if (page.id !== "actresses") setSelectedActress(null); } }}
+                  disabled={isDisabled}
+                  title={isDisabled ? "Scan your library first to access this page" : undefined}
+                  type="button"
+                >
+                  {page.label}
+                </button>
+              );
+            })}
           </nav>
-
-          <section className="sidebar-showcase">
-            <div className="sidebar-showcase-header">
-              <p className="eyebrow">Popular picks</p>
-              <span>Sample posters</span>
-            </div>
-            <div className="sidebar-poster-grid">
-              {popularSamples.slice(0, 4).map((sample) => (
-                <SamplePosterCard key={sample.title} sample={sample} small />
-              ))}
-            </div>
-          </section>
 
           <div className="sidebar-footer">
             <button
@@ -733,10 +1044,23 @@ export function App() {
             >
               Gentle vault
             </button>
+            <div className="hotkey-legend">
+              <div className="hotkey-row"><kbd>F5</kbd><span>Scan saved folders</span></div>
+              <div className="hotkey-row"><kbd>Ctrl+⇧+N</kbd><span>Scan new Normal</span></div>
+              <div className="hotkey-row"><kbd>Ctrl+⇧+G</kbd><span>Scan new Gentle</span></div>
+              <div className="hotkey-row"><kbd>1–6</kbd><span>Switch page</span></div>
+              <div className="hotkey-row"><kbd>Esc</kbd><span>Close panel</span></div>
+            </div>
             <p className="status-note">{statusMessage}</p>
           </div>
         </div>
       </aside>
+
+      <div
+        className={`sidebar-resize-handle${sidebarCollapsed ? " hidden" : ""}`}
+        onMouseDown={handleSidebarDragStart}
+        title="Drag to resize sidebar"
+      />
 
       <main className="content">
         <header className="topbar">
@@ -759,14 +1083,25 @@ export function App() {
             >
               {isScanning ? "Scanning..." : "Choose folder and import"}
             </button>
-            <button
-              className="ghost-button"
-              disabled={isScanning}
-              onClick={() => void handleScanSaved()}
-              type="button"
-            >
-              Scan saved folders
-            </button>
+            {isScanning ? (
+              <button
+                className="scan-stop-btn"
+                onClick={() => void desktopApi?.cancelScan()}
+                title="Stop the running scan (Esc)"
+                type="button"
+              >
+                ⏹ Stop scan
+              </button>
+            ) : (
+              <button
+                className="ghost-button"
+                onClick={() => void handleScanSaved()}
+                title="Scan saved folders (F5)"
+                type="button"
+              >
+                ▶ Scan saved folders
+              </button>
+            )}
           </div>
         </header>
 
@@ -777,9 +1112,31 @@ export function App() {
                 <p className="eyebrow">Processing monitor</p>
                 <h3>{scanProgress.message}</h3>
               </div>
-              <span className={isScanning ? "monitor-status active" : "monitor-status"}>
-                {scanStageLabel}
-              </span>
+              <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
+                {isScanning && (
+                  <button
+                    className="scan-stop-btn"
+                    onClick={() => void desktopApi?.cancelScan()}
+                    title="Stop scan (Esc)"
+                    type="button"
+                  >
+                    ⏹ Stop
+                  </button>
+                )}
+                {!isScanning && (
+                  <button
+                    className="scan-restart-btn"
+                    onClick={() => void handleScanSaved()}
+                    title="Re-scan saved folders (F5)"
+                    type="button"
+                  >
+                    ▶ Scan again
+                  </button>
+                )}
+                <span className={isScanning ? "monitor-status active" : "monitor-status"}>
+                  {scanStageLabel}
+                </span>
+              </div>
             </div>
 
             <div className="progress-track">
@@ -910,20 +1267,50 @@ export function App() {
               <div className="panel-header">
                 <div>
                   <p className="eyebrow">Library management</p>
-                  <h3>Batch-safe local file control</h3>
+                  <h3>
+                    Batch-safe local file control
+                    {movieTotalCount > 0 && (
+                      <span className="movie-count-badge"> — {movieTotalCount.toLocaleString()} movies</span>
+                    )}
+                  </h3>
                 </div>
                 <div className="inline-actions">
                   <div className="columns-control">
-                    <span>Columns</span>
-                    <input
-                      max={6}
-                      min={2}
-                      onChange={(event) => changeGridColumns(Number(event.target.value))}
-                      step={1}
-                      type="range"
-                      value={gridColumns}
-                    />
-                    <span className="columns-value">{gridColumns}</span>
+                    <span>Sort</span>
+                    <select
+                      className="filter-select"
+                      value={sortMode}
+                      onChange={(e) => setSortMode(e.target.value as typeof sortMode)}
+                    >
+                      <option value="actress">1. Actress A–Z</option>
+                      <option value="import-date">2. Import Date</option>
+                      <option value="dvd-id">3. DVD ID</option>
+                      <option value="actress-age">4. Actress Age</option>
+                      <option value="recent-add">5. Recent Add</option>
+                      <option value="oldest">6. Oldest</option>
+                      <option value="newest">7. Newest</option>
+                    </select>
+                  </div>
+                  <div className="zoom-control">
+                    <button
+                      className="zoom-btn"
+                      disabled={gridColumns <= 3}
+                      onClick={() => changeGridColumns(gridColumns - 1)}
+                      title="Zoom in"
+                      type="button"
+                    >
+                      +
+                    </button>
+                    <span className="zoom-pct">{Math.round(300 / gridColumns)}%</span>
+                    <button
+                      className="zoom-btn"
+                      disabled={gridColumns >= 8}
+                      onClick={() => changeGridColumns(gridColumns + 1)}
+                      title="Zoom out"
+                      type="button"
+                    >
+                      −
+                    </button>
                   </div>
                   <button
                     className="secondary-button"
@@ -974,14 +1361,13 @@ export function App() {
                 </div>
               </div>
 
-              <div className="library-layout">
-                <div
+              <div
                   className="movie-grid"
                   onMouseDown={handleGridMouseDown}
                   ref={gridRef}
-                  style={{ "--cols": gridColumns } as React.CSSProperties}
+                  style={{ "--cols": gridColumns, marginTop: "1rem" } as React.CSSProperties}
                 >
-                  {movies.map((movie) => (
+                  {sortedMovies.map((movie) => (
                     <article
                       className={[
                         "movie-tile",
@@ -992,6 +1378,10 @@ export function App() {
                         .join(" ")}
                       data-movie-id={movie.id}
                       key={movie.id}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setContextMenu({ movie, x: e.clientX, y: e.clientY });
+                      }}
                     >
                       <label className="tile-check">
                         <input
@@ -1019,79 +1409,18 @@ export function App() {
                     </article>
                   ))}
                 </div>
-
-                <div className="detail-panel">
-                  {selectedMovie ? (
-                    <>
-                      <p className="eyebrow">Movie detail</p>
-                      <div className="detail-poster-shell">
-                        <PosterVisual detail movie={selectedMovie} />
-                      </div>
-                      <h3>{selectedMovie.title}</h3>
-                      <p className="detail-meta">
-                        {selectedMovie.year ?? "Unknown year"} - {selectedMovie.resolution}
-                      </p>
-                      <div className="detail-group">
-                        <span className="label">Poster source</span>
-                        <strong>{getPosterSourceLabel(selectedMovie.posterSource)}</strong>
-                      </div>
-                      <div className="detail-group">
-                        <span className="label">Video ID</span>
-                        <strong>{selectedMovie.videoId ?? "Not detected yet"}</strong>
-                      </div>
-                      <div className="detail-group">
-                        <span className="label">Current mode</span>
-                        <strong>{selectedMovie.libraryMode}</strong>
-                      </div>
-                      <div className="detail-group">
-                        <span className="label">File path</span>
-                        <code>{selectedMovie.sourcePath}</code>
-                      </div>
-                      <div className="detail-group">
-                        <span className="label">Folder</span>
-                        <code>{selectedMovie.folderPath}</code>
-                      </div>
-                      <div className="detail-group">
-                        <span className="label">Subtitles</span>
-                        {selectedMovie.subtitles.length > 0 ? (
-                          <ul className="plain-list">
-                            {selectedMovie.subtitles.map((subtitle) => (
-                              <li key={subtitle.id}>
-                                {subtitle.language}: {subtitle.path}
-                              </li>
-                            ))}
-                          </ul>
-                        ) : (
-                          <p>No matching subtitles found yet.</p>
-                        )}
-                      </div>
-                      <div className="detail-actions">
-                        <button
-                          className="secondary-button"
-                          onClick={() => void handleRefreshSelectedPosters([selectedMovie.id])}
-                          type="button"
-                        >
-                          Regenerate poster
-                        </button>
-                        <button
-                          className="primary-button"
-                          onClick={() =>
-                            void handleMoveOne(
-                              selectedMovie.id,
-                              selectedMovie.libraryMode === "normal" ? "gentle" : "normal"
-                            )
-                          }
-                          type="button"
-                        >
-                          Move to {selectedMovie.libraryMode === "normal" ? "gentle" : "normal"}
-                        </button>
-                      </div>
-                    </>
-                  ) : (
-                    <p>Select a title to inspect its local metadata and file actions.</p>
-                  )}
-                </div>
-              </div>
+                {movies.length < movieTotalCount && (
+                  <div className="load-more-bar">
+                    <span className="load-more-count">{movies.length} of {movieTotalCount} movies</span>
+                    <button
+                      className="ghost-button"
+                      onClick={() => void loadMoreMovies()}
+                      type="button"
+                    >
+                      Load {Math.min(PAGE_SIZE, movieTotalCount - movies.length)} more
+                    </button>
+                  </div>
+                )}
             </div>
           </section>
         )}
@@ -1127,30 +1456,407 @@ export function App() {
           </section>
         )}
 
-        {activePage === "actresses" && (
-          <section className="page">
-            <div className="panel">
-              <p className="eyebrow">Actress page</p>
-              <h3>Ready for metadata enrichment</h3>
-              {actressDirectory.length > 0 ? (
-                <div className="actress-grid">
-                  {actressDirectory.map(([name, count]) => (
-                    <div className="actress-card" key={name}>
-                      <strong>{name}</strong>
-                      <span>{count} titles</span>
+        {activePage === "actresses" && (() => {
+          const activeActressEntry = selectedActress
+            ? actressDirectory.find((a) => a.name === selectedActress)
+            : null;
+          const actressMovies = activeActressEntry
+            ? movies.filter((m) => activeActressEntry.movieIds.includes(m.id))
+            : [];
+
+          if (selectedActress && activeActressEntry) {
+            return (
+              <section className="page">
+                <div className="panel">
+                  <div className="panel-header">
+                    <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
+                      <button
+                        className="ghost-button"
+                        onClick={() => setSelectedActress(null)}
+                        style={{ fontSize: "1.2rem", padding: "0.25rem 0.6rem" }}
+                        type="button"
+                      >
+                        ← Back
+                      </button>
+                      <div className="actress-avatar" style={{ width: 64, height: 64, flexShrink: 0 }}>
+                        {activeActressEntry.posterUrl ? (
+                          <img
+                            alt={activeActressEntry.name}
+                            className="actress-avatar-img"
+                            src={activeActressEntry.posterUrl}
+                          />
+                        ) : (
+                          <div className="actress-avatar-fallback" style={{ fontSize: "1.4rem" }}>
+                            {activeActressEntry.name.split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase()}
+                          </div>
+                        )}
+                      </div>
+                      <div>
+                        <p className="eyebrow">Actress</p>
+                        <h3 style={{ margin: 0 }}>{activeActressEntry.name}</h3>
+                        <span className="actress-count">{activeActressEntry.count} title{activeActressEntry.count !== 1 ? "s" : ""} in library</span>
+                      </div>
                     </div>
+                  </div>
+                  <div
+                    className="movie-grid"
+                    style={{ "--cols": 4, marginTop: "1rem" } as React.CSSProperties}
+                  >
+                    {actressMovies.map((movie) => (
+                      <article
+                        className={["movie-tile", movie.id === selectedMovieId ? "active" : ""].filter(Boolean).join(" ")}
+                        key={movie.id}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          setContextMenu({ movie, x: e.clientX, y: e.clientY });
+                        }}
+                      >
+                        <button
+                          className="tile-body"
+                          onClick={() => {
+                            setSelectedMovieId(movie.id);
+                            setActivePage("library");
+                          }}
+                          type="button"
+                        >
+                          <PosterVisual movie={movie} />
+                          <div className="poster-content">
+                            <span className="mode-pill">{movie.libraryMode}</span>
+                            <strong>{movie.title}</strong>
+                            <small>{movie.year ?? "Unknown year"} · {movie.resolution}</small>
+                          </div>
+                        </button>
+                      </article>
+                    ))}
+                  </div>
+                </div>
+              </section>
+            );
+          }
+
+          return (
+            <section className="page">
+              <div className="panel">
+                <div className="panel-header">
+                  <div>
+                    <p className="eyebrow">Actress profiles</p>
+                    <h3>{actressDirectory.length} actress{actressDirectory.length !== 1 ? "es" : ""} in your library</h3>
+                  </div>
+                  <button
+                    className="ghost-button"
+                    disabled={isRefreshingActressPhotos}
+                    onClick={async () => {
+                      if (!desktopApi) return;
+                      setIsRefreshingActressPhotos(true);
+                      try {
+                        const photos = await desktopApi.refreshActressPhotos();
+                        setActressPhotos(photos);
+                      } finally {
+                        setIsRefreshingActressPhotos(false);
+                      }
+                    }}
+                    type="button"
+                  >
+                    {isRefreshingActressPhotos ? "Fetching photos…" : "🔄 Refresh photos"}
+                  </button>
+                </div>
+                {/* Mode filter tabs */}
+                <div className="actress-mode-tabs">
+                  {(["all", "normal", "gentle"] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      className={`actress-mode-tab${actressModeFilter === mode ? " active" : ""}`}
+                      onClick={() => { setActressModeFilter(mode); setSelectedActress(null); }}
+                      type="button"
+                    >
+                      {mode === "all" ? "All" : mode === "normal" ? "📂 Normal" : "🔒 Gentle"}
+                      <span className="actress-mode-count">
+                        {mode === "all"
+                          ? allMoviesPool.length || movies.length
+                          : (allMoviesPool.length > 0 ? allMoviesPool : movies).filter((m) => m.libraryMode === mode).length} titles
+                      </span>
+                    </button>
                   ))}
                 </div>
-              ) : (
-                <p className="subtle">
-                  No actress metadata has been attached yet. The page is scaffolded so we
-                  can plug in a richer metadata provider next without changing the desktop
-                  architecture.
-                </p>
-              )}
-            </div>
-          </section>
-        )}
+                {actressDirectory.length > 0 ? (
+                  <div className="actress-grid">
+                    {actressDirectory.map((actress) => (
+                      <button
+                        className="actress-card"
+                        key={actress.name}
+                        onClick={() => setSelectedActress(actress.name)}
+                        title={`View ${actress.name}'s titles`}
+                        type="button"
+                      >
+                        <div className="actress-avatar">
+                          {actress.posterUrl ? (
+                            <img
+                              alt={actress.name}
+                              className="actress-avatar-img"
+                              src={actress.posterUrl}
+                            />
+                          ) : (
+                            <div className="actress-avatar-fallback">
+                              {actress.name
+                                .split(" ")
+                                .map((w) => w[0])
+                                .slice(0, 2)
+                                .join("")
+                                .toUpperCase()}
+                            </div>
+                          )}
+                        </div>
+                        <strong className="actress-name">{actress.name}</strong>
+                        <span className="actress-count">{actress.count} title{actress.count !== 1 ? "s" : ""}</span>
+                        <div className="actress-mode-badges">
+                          {actress.modes.map((m) => (
+                            <span key={m} className={`mode-pill mode-pill-${m}`}>{m}</span>
+                          ))}
+                        </div>
+                        {actress.inferred && <span className="actress-inferred">📁 from folder</span>}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="subtle">
+                    {allMoviesPool.length === 0 && movies.length === 0
+                      ? "Scan your library first to see actresses here."
+                      : `No actresses found in ${actressModeFilter === "all" ? "your library" : `${actressModeFilter} mode`}.`}
+                  </p>
+                )}
+              </div>
+            </section>
+          );
+        })()}
+
+        {activePage === "player" && (() => {
+          const playerMovie = movies.find((m) => m.id === playerMovieId) ?? null;
+          const allPlayerMovies = allMoviesPool.length > 0 ? allMoviesPool : movies;
+          return (
+            <section className="page player-page">
+              {/* Top bar: movie selector */}
+              <div className="player-topbar">
+                <div className="player-movie-selector">
+                  <button
+                    className="player-movie-pick-btn"
+                    onClick={() => setPlayerShowMovieList((v) => !v)}
+                    type="button"
+                  >
+                    {playerMovie ? (
+                      <>
+                        {playerMovie.posterUrl && (
+                          <img src={playerMovie.posterUrl} alt="" className="player-pick-thumb" />
+                        )}
+                        <span className="player-pick-title">{playerMovie.title}</span>
+                      </>
+                    ) : (
+                      <span className="player-pick-title">▾ Select a movie</span>
+                    )}
+                    <span style={{ marginLeft: "auto", opacity: 0.5 }}>▾</span>
+                  </button>
+                  {playerShowMovieList && (
+                    <div className="player-movie-dropdown">
+                      {allPlayerMovies.length === 0 ? (
+                        <p className="subtle" style={{ padding: "1rem" }}>No movies in library</p>
+                      ) : allPlayerMovies.map((m) => (
+                        <button
+                          key={m.id}
+                          className={`player-movie-item${m.id === playerMovieId ? " active" : ""}`}
+                          onClick={() => { void loadMovieIntoPlayer(m); setPlayerShowMovieList(false); }}
+                          type="button"
+                        >
+                          {m.posterUrl && <img src={m.posterUrl} alt="" className="player-dropdown-thumb" />}
+                          <div className="player-dropdown-info">
+                            <strong>{m.title}</strong>
+                            <small>{m.videoId ?? m.libraryMode} · {m.year ?? "?"}</small>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="player-topbar-actions">
+                  <button
+                    className={`ghost-button${playerShowSubPanel ? " active" : ""}`}
+                    onClick={() => setPlayerShowSubPanel((v) => !v)}
+                    title="Subtitles"
+                    type="button"
+                  >
+                    CC {playerSubSearching ? "…" : playerSubtitles.length > 0 ? `(${playerSubtitles.length})` : ""}
+                  </button>
+                </div>
+              </div>
+
+              <div className="player-body">
+                {/* Video */}
+                <div className="player-video-wrap" onClick={() => {
+                  if (!videoRef.current) return;
+                  if (playerPlaying) { videoRef.current.pause(); setPlayerPlaying(false); }
+                  else { void videoRef.current.play(); setPlayerPlaying(true); }
+                }}>
+                  {playerFileUrl ? (
+                    <video
+                      ref={videoRef}
+                      className="player-video"
+                      src={playerFileUrl}
+                      volume={playerVolume}
+                      muted={playerMuted}
+                      onTimeUpdate={() => setPlayerCurrentTime(videoRef.current?.currentTime ?? 0)}
+                      onDurationChange={() => setPlayerDuration(videoRef.current?.duration ?? 0)}
+                      onEnded={() => setPlayerPlaying(false)}
+                      style={{ "--sub-size": `${playerSettings.subtitleFontSize}px`, "--sub-color": playerSettings.subtitleColor } as React.CSSProperties}
+                    >
+                      {playerSubTrackUrl && (
+                        <track
+                          key={playerSubTrackUrl}
+                          kind="subtitles"
+                          src={playerSubTrackUrl}
+                          srcLang="ja"
+                          label="Subtitle"
+                          default
+                        />
+                      )}
+                    </video>
+                  ) : (
+                    <div className="player-empty">
+                      <p>▶ Select a movie to start playing</p>
+                    </div>
+                  )}
+                </div>
+
+                {/* Controls */}
+                <div className="player-controls" onClick={(e) => e.stopPropagation()}>
+                  {/* Seek bar */}
+                  <input
+                    className="player-seek"
+                    type="range"
+                    min={0}
+                    max={playerDuration || 100}
+                    value={playerCurrentTime}
+                    onChange={(e) => {
+                      const t = Number(e.target.value);
+                      if (videoRef.current) videoRef.current.currentTime = t;
+                      setPlayerCurrentTime(t);
+                    }}
+                    style={{ "--pct": `${(playerCurrentTime / (playerDuration || 1)) * 100}%` } as React.CSSProperties}
+                  />
+                  <div className="player-controls-row">
+                    <div className="player-controls-left">
+                      {/* Prev */}
+                      <button className="player-btn" title="Previous" type="button" onClick={() => {
+                        const idx = allPlayerMovies.findIndex((m) => m.id === playerMovieId);
+                        if (idx > 0) void loadMovieIntoPlayer(allPlayerMovies[idx - 1]);
+                      }}>⏮</button>
+                      {/* Play/Pause */}
+                      <button className="player-btn player-btn-main" type="button" onClick={() => {
+                        if (!videoRef.current) return;
+                        if (playerPlaying) { videoRef.current.pause(); setPlayerPlaying(false); }
+                        else { void videoRef.current.play(); setPlayerPlaying(true); }
+                      }}>
+                        {playerPlaying ? "⏸" : "▶"}
+                      </button>
+                      {/* Next */}
+                      <button className="player-btn" title="Next" type="button" onClick={() => {
+                        const idx = allPlayerMovies.findIndex((m) => m.id === playerMovieId);
+                        if (idx < allPlayerMovies.length - 1) void loadMovieIntoPlayer(allPlayerMovies[idx + 1]);
+                      }}>⏭</button>
+                      {/* Time */}
+                      <span className="player-time">{formatTime(playerCurrentTime)} / {formatTime(playerDuration)}</span>
+                    </div>
+                    <div className="player-controls-right">
+                      {/* Volume */}
+                      <button className="player-btn" onClick={() => setPlayerMuted((v) => { if (videoRef.current) videoRef.current.muted = !v; return !v; })} type="button">
+                        {playerMuted ? "🔇" : playerVolume > 0.5 ? "🔊" : "🔉"}
+                      </button>
+                      <input
+                        className="player-volume"
+                        type="range" min={0} max={1} step={0.05}
+                        value={playerMuted ? 0 : playerVolume}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          setPlayerVolume(v);
+                          setPlayerMuted(v === 0);
+                          if (videoRef.current) { videoRef.current.volume = v; videoRef.current.muted = v === 0; }
+                        }}
+                      />
+                      {/* Subtitle toggle */}
+                      <button
+                        className={`player-btn${playerSubTrackUrl ? " active" : ""}`}
+                        onClick={() => { if (playerSubTrackUrl) setPlayerSubTrackUrl(null); else setPlayerShowSubPanel(true); }}
+                        title="Toggle subtitles"
+                        type="button"
+                      >CC</button>
+                      {/* Fullscreen */}
+                      <button className="player-btn" title="Fullscreen" type="button"
+                        onClick={() => { void videoRef.current?.requestFullscreen?.(); }}>
+                        ⛶
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Subtitle panel */}
+                {playerShowSubPanel && (
+                  <div className="player-sub-panel">
+                    <div className="player-sub-header">
+                      <strong>Subtitles</strong>
+                      <button className="ghost-button" onClick={() => setPlayerShowSubPanel(false)} type="button">✕</button>
+                    </div>
+                    {playerSubTrackUrl && (
+                      <button className="player-sub-item active" onClick={() => { setPlayerSubTrackUrl(null); setPlayerShowSubPanel(false); }} type="button">
+                        ✓ Active subtitle (click to remove)
+                      </button>
+                    )}
+                    {playerMovie?.subtitles.map((sub) => (
+                      <button key={sub.id} className="player-sub-item" type="button"
+                        onClick={async () => {
+                          if (!desktopApi) return;
+                          const content = await desktopApi.playerDownloadSubtitle(`file:///${sub.path.replace(/\\/g, "/")}`);
+                          if (content) { applySubtitle(content); setPlayerShowSubPanel(false); }
+                        }}>
+                        📄 Local: {sub.language || sub.path.split(/[\\/]/).pop()}
+                      </button>
+                    ))}
+                    <div className="player-sub-divider">Online — SubtitleCat{playerSubSearching ? " (searching…)" : ""}</div>
+                    {!playerSubSearching && playerSubtitles.length === 0 && (
+                      <p className="subtle" style={{ padding: "0.5rem 1rem", fontSize: "0.8rem" }}>
+                        {playerMovie?.videoId ? "No subtitles found. Try searching manually." : "No DVD ID detected for this movie."}
+                      </p>
+                    )}
+                    {playerSubtitles.map((sub) => (
+                      <button
+                        key={sub.id}
+                        className="player-sub-item"
+                        disabled={playerSubLoading}
+                        onClick={() => void handleDownloadSubtitle(sub)}
+                        type="button"
+                      >
+                        🌐 {sub.language} — {sub.title}
+                        {playerSubLoading && <span className="muted-inline"> downloading…</span>}
+                      </button>
+                    ))}
+                    {playerMovie?.videoId && (
+                      <div style={{ padding: "0.5rem 0.75rem" }}>
+                        <button className="ghost-button" style={{ width: "100%", marginTop: "0.5rem" }} type="button"
+                          onClick={async () => {
+                            if (!desktopApi || !playerMovie.videoId) return;
+                            setPlayerSubSearching(true);
+                            try {
+                              const subs = await desktopApi.playerFetchSubtitles(playerMovie.videoId);
+                              setPlayerSubtitles(subs);
+                            } catch { /* ignore */ }
+                            setPlayerSubSearching(false);
+                          }}>
+                          🔍 Re-search ({playerMovie.videoId})
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </section>
+          );
+        })()}
 
         {activePage === "settings" && (
           <section className="page">
@@ -1371,6 +2077,168 @@ export function App() {
               </div>
 
               <div className="panel">
+                <p className="eyebrow">Library storage</p>
+                <h3>Where files are kept</h3>
+                <p className="subtle">
+                  Set a base folder for each library. Files will be moved here when "Move / Rename"
+                  is enabled during scan. Supports internal drives and external drives.
+                  Leave blank to keep files in their original location.
+                </p>
+                <div className="settings-form">
+                  <div className="form-field">
+                    <span>Normal library base path</span>
+                    <div className="path-picker-row">
+                      <input
+                        className="search-input"
+                        onChange={(event) =>
+                          setOrganizationDraft((current) => ({
+                            ...current,
+                            normalLibraryPath: event.target.value
+                          }))
+                        }
+                        placeholder="e.g. D:\Library\Normal or leave blank"
+                        type="text"
+                        value={organizationDraft.normalLibraryPath}
+                      />
+                      <button
+                        className="secondary-button"
+                        onClick={async () => {
+                          const picked = await desktopApi.pickLibraryFolder();
+                          if (picked) {
+                            setOrganizationDraft((current) => ({
+                              ...current,
+                              normalLibraryPath: picked
+                            }));
+                          }
+                        }}
+                        type="button"
+                      >
+                        Browse…
+                      </button>
+                      {organizationDraft.normalLibraryPath && (
+                        <button
+                          className="ghost-button"
+                          onClick={() =>
+                            setOrganizationDraft((current) => ({
+                              ...current,
+                              normalLibraryPath: ""
+                            }))
+                          }
+                          type="button"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="form-field">
+                    <span>Gentle library base path</span>
+                    <div className="path-picker-row">
+                      <input
+                        className="search-input"
+                        onChange={(event) =>
+                          setOrganizationDraft((current) => ({
+                            ...current,
+                            gentleLibraryPath: event.target.value
+                          }))
+                        }
+                        placeholder="e.g. E:\Library\Gentle or leave blank"
+                        type="text"
+                        value={organizationDraft.gentleLibraryPath}
+                      />
+                      <button
+                        className="secondary-button"
+                        onClick={async () => {
+                          const picked = await desktopApi.pickLibraryFolder();
+                          if (picked) {
+                            setOrganizationDraft((current) => ({
+                              ...current,
+                              gentleLibraryPath: picked
+                            }));
+                          }
+                        }}
+                        type="button"
+                      >
+                        Browse…
+                      </button>
+                      {organizationDraft.gentleLibraryPath && (
+                        <button
+                          className="ghost-button"
+                          onClick={() =>
+                            setOrganizationDraft((current) => ({
+                              ...current,
+                              gentleLibraryPath: ""
+                            }))
+                          }
+                          type="button"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="inline-actions">
+                    <button
+                      className="primary-button"
+                      onClick={() => void handleSaveOrganizationSettings()}
+                      type="button"
+                    >
+                      Save library paths
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="panel">
+                <p className="eyebrow">Built-in player</p>
+                <h3>Player settings</h3>
+                <div className="settings-form">
+                  <label>
+                    Default volume ({Math.round(playerSettings.defaultVolume * 100)}%)
+                    <input type="range" min={0} max={1} step={0.05}
+                      value={playerSettings.defaultVolume}
+                      onChange={(e) => setPlayerSettings((s) => ({ ...s, defaultVolume: Number(e.target.value) }))}
+                    />
+                  </label>
+                  <label>
+                    Subtitle font size ({playerSettings.subtitleFontSize}px)
+                    <input type="range" min={12} max={48} step={1}
+                      value={playerSettings.subtitleFontSize}
+                      onChange={(e) => setPlayerSettings((s) => ({ ...s, subtitleFontSize: Number(e.target.value) }))}
+                    />
+                  </label>
+                  <label>
+                    Subtitle colour
+                    <input type="color" value={playerSettings.subtitleColor}
+                      onChange={(e) => setPlayerSettings((s) => ({ ...s, subtitleColor: e.target.value }))}
+                    />
+                  </label>
+                  <label style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+                    <input type="checkbox" checked={playerSettings.autoPlayNext}
+                      onChange={(e) => setPlayerSettings((s) => ({ ...s, autoPlayNext: e.target.checked }))}
+                    />
+                    Auto-play next movie
+                  </label>
+                  <label style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+                    <input type="checkbox" checked={playerSettings.rememberPosition}
+                      onChange={(e) => setPlayerSettings((s) => ({ ...s, rememberPosition: e.target.checked }))}
+                    />
+                    Remember playback position
+                  </label>
+                  <div className="inline-actions">
+                    <button className="primary-button" type="button"
+                      onClick={async () => {
+                        if (!desktopApi) return;
+                        await desktopApi.playerSaveSettings(playerSettings);
+                        setPlayerVolume(playerSettings.defaultVolume);
+                      }}>
+                      Save player settings
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="panel">
                 <p className="eyebrow">System</p>
                 <h3>App state</h3>
                 <ul className="plain-list">
@@ -1418,141 +2286,208 @@ export function App() {
 
       {showScanOptionsPrompt && (
         <div className="modal-backdrop">
-          <div className="modal-card">
-            <p className="eyebrow">Import options</p>
-            <h3>Choose how the scan should process files</h3>
-            <div className="options-grid">
-              <label className="toggle-field">
-                <input
-                  checked={scanOptionsDraft.importOnlyCompleteVideos}
-                  onChange={(event) =>
-                    setScanOptionsDraft((current) => ({
-                      ...current,
-                      importOnlyCompleteVideos: event.target.checked
-                    }))
-                  }
-                  type="checkbox"
-                />
-                <span>Import only complete videos</span>
-              </label>
-              <label className="toggle-field">
-                <input
-                  checked={scanOptionsDraft.importBetterQuality}
-                  onChange={(event) =>
-                    setScanOptionsDraft((current) => ({
-                      ...current,
-                      importBetterQuality: event.target.checked
-                    }))
-                  }
-                  type="checkbox"
-                />
-                <span>Import better quality</span>
-              </label>
-              <label className="toggle-field">
-                <input
-                  checked={scanOptionsDraft.moveRename}
-                  onChange={(event) =>
-                    setScanOptionsDraft((current) => ({
-                      ...current,
-                      moveRename: event.target.checked
-                    }))
-                  }
-                  type="checkbox"
-                />
-                <span>Move / Rename</span>
-              </label>
-              <label className="toggle-field">
-                <input
-                  checked={scanOptionsDraft.scanAllSubfolders}
-                  onChange={(event) =>
-                    setScanOptionsDraft((current) => ({
-                      ...current,
-                      scanAllSubfolders: event.target.checked
-                    }))
-                  }
-                  type="checkbox"
-                />
-                <span>Auto scan all sub folders</span>
-              </label>
-              <label className="toggle-field">
-                <input
-                  checked={scanOptionsDraft.resolveLongPath}
-                  onChange={(event) =>
-                    setScanOptionsDraft((current) => ({
-                      ...current,
-                      resolveLongPath: event.target.checked
-                    }))
-                  }
-                  type="checkbox"
-                />
-                <span>Resolve files long path</span>
-              </label>
-              <label className="toggle-field">
-                <input
-                  checked={scanOptionsDraft.autoConvertToMp4}
-                  onChange={(event) =>
-                    setScanOptionsDraft((current) => ({
-                      ...current,
-                      autoConvertToMp4: event.target.checked
-                    }))
-                  }
-                  type="checkbox"
-                />
-                <span>Auto convert to mp4</span>
-              </label>
-              <label className="toggle-field">
-                <input
-                  checked={scanOptionsDraft.autoMatchSubtitle}
-                  onChange={(event) =>
-                    setScanOptionsDraft((current) => ({
-                      ...current,
-                      autoMatchSubtitle: event.target.checked
-                    }))
-                  }
-                  type="checkbox"
-                />
-                <span>Auto matching subtitle</span>
-              </label>
-              <label className="toggle-field">
-                <input
-                  checked={scanOptionsDraft.addToNormalModeLibrary}
-                  onChange={(event) =>
-                    setScanOptionsDraft((current) => ({
-                      ...current,
-                      addToNormalModeLibrary: event.target.checked,
-                      addToGentleModeLibrary: event.target.checked
-                        ? false
-                        : current.addToGentleModeLibrary
-                    }))
-                  }
-                  type="checkbox"
-                />
-                <span>Add to Normal Mode library</span>
-              </label>
-              <label className="toggle-field">
-                <input
-                  checked={scanOptionsDraft.addToGentleModeLibrary}
-                  onChange={(event) =>
-                    setScanOptionsDraft((current) => ({
-                      ...current,
-                      addToGentleModeLibrary: event.target.checked,
-                      addToNormalModeLibrary: event.target.checked
-                        ? false
-                        : current.addToNormalModeLibrary
-                    }))
-                  }
-                  type="checkbox"
-                />
-                <span>Add to Gentle Mode library</span>
-              </label>
+          <div className="modal-card scan-modal">
+            <p className="eyebrow">Scan — {pendingScanMode} library</p>
+            <h3>Set up your scan</h3>
+
+            {/* ── SECTION 1: Library destination ── */}
+            <div className="scan-section">
+              <p className="scan-section-label">📁 Library folder (destination)</p>
+              <div className="scan-library-path">
+                {(pendingScanMode === "normal"
+                  ? organizationDraft.normalLibraryPath
+                  : organizationDraft.gentleLibraryPath) || (
+                  <span className="muted-inline">
+                    Not set — files will stay in their original location
+                    <br />
+                    <small>Set a library path in Settings → Library storage</small>
+                  </span>
+                )}
+                {(pendingScanMode === "normal"
+                  ? organizationDraft.normalLibraryPath
+                  : organizationDraft.gentleLibraryPath) && (
+                  <span className="path-chip">
+                    {pendingScanMode === "normal"
+                      ? organizationDraft.normalLibraryPath
+                      : organizationDraft.gentleLibraryPath}
+                  </span>
+                )}
+              </div>
             </div>
+
+            {/* ── SECTION 2: After-scan action ── */}
+            <div className="scan-section">
+              <p className="scan-section-label">⚡ Action after scan</p>
+              <div className="scan-actions-group">
+                <label className="scan-action-radio">
+                  <input
+                    checked={!scanOptionsDraft.moveRename && !scanOptionsDraft.copyToLibrary}
+                    name="postScanAction"
+                    onChange={() =>
+                      setScanOptionsDraft((c) => ({ ...c, moveRename: false, copyToLibrary: false }))
+                    }
+                    type="radio"
+                  />
+                  <span>
+                    <strong>📂 Just import</strong>
+                    <small>Add found files to library. Files stay where they are.</small>
+                  </span>
+                </label>
+                <label className="scan-action-radio">
+                  <input
+                    checked={scanOptionsDraft.copyToLibrary}
+                    name="postScanAction"
+                    onChange={() =>
+                      setScanOptionsDraft((c) => ({ ...c, moveRename: false, copyToLibrary: true }))
+                    }
+                    type="radio"
+                  />
+                  <span>
+                    <strong>📋 Copy to library folder</strong>
+                    <small>Copy files into the library path. Originals kept.</small>
+                  </span>
+                </label>
+                <label className="scan-action-radio">
+                  <input
+                    checked={scanOptionsDraft.moveRename}
+                    name="postScanAction"
+                    onChange={() =>
+                      setScanOptionsDraft((c) => ({ ...c, moveRename: true, copyToLibrary: false }))
+                    }
+                    type="radio"
+                  />
+                  <span>
+                    <strong>📦 Move to library folder</strong>
+                    <small className="warning-text">⚠️ Files will be physically moved from their original location.</small>
+                  </span>
+                </label>
+              </div>
+            </div>
+
+            {/* ── SECTION 3: Scan options ── */}
+            <div className="scan-section">
+              <p className="scan-section-label">⚙️ Scan options</p>
+              <div className="options-grid">
+                <label className="toggle-field">
+                  <input
+                    checked={scanOptionsDraft.importOnlyCompleteVideos}
+                    onChange={(event) =>
+                      setScanOptionsDraft((current) => ({
+                        ...current,
+                        importOnlyCompleteVideos: event.target.checked
+                      }))
+                    }
+                    type="checkbox"
+                  />
+                  <span>Import only complete videos</span>
+                </label>
+                <label className="toggle-field">
+                  <input
+                    checked={scanOptionsDraft.importBetterQuality}
+                    onChange={(event) =>
+                      setScanOptionsDraft((current) => ({
+                        ...current,
+                        importBetterQuality: event.target.checked
+                      }))
+                    }
+                    type="checkbox"
+                  />
+                  <span>Import better quality</span>
+                </label>
+                <label className="toggle-field">
+                  <input
+                    checked={scanOptionsDraft.scanAllSubfolders}
+                    onChange={(event) =>
+                      setScanOptionsDraft((current) => ({
+                        ...current,
+                        scanAllSubfolders: event.target.checked
+                      }))
+                    }
+                    type="checkbox"
+                  />
+                  <span>Auto scan all sub folders</span>
+                </label>
+                <label className="toggle-field">
+                  <input
+                    checked={scanOptionsDraft.resolveLongPath}
+                    onChange={(event) =>
+                      setScanOptionsDraft((current) => ({
+                        ...current,
+                        resolveLongPath: event.target.checked
+                      }))
+                    }
+                    type="checkbox"
+                  />
+                  <span>Resolve files long path</span>
+                </label>
+                <label className="toggle-field">
+                  <input
+                    checked={scanOptionsDraft.autoConvertToMp4}
+                    onChange={(event) =>
+                      setScanOptionsDraft((current) => ({
+                        ...current,
+                        autoConvertToMp4: event.target.checked
+                      }))
+                    }
+                    type="checkbox"
+                  />
+                  <span>Auto convert to mp4</span>
+                </label>
+                <label className="toggle-field">
+                  <input
+                    checked={scanOptionsDraft.autoMatchSubtitle}
+                    onChange={(event) =>
+                      setScanOptionsDraft((current) => ({
+                        ...current,
+                        autoMatchSubtitle: event.target.checked
+                      }))
+                    }
+                    type="checkbox"
+                  />
+                  <span>Auto matching subtitle</span>
+                </label>
+                <label className="toggle-field">
+                  <input
+                    checked={scanOptionsDraft.addToNormalModeLibrary}
+                    onChange={(event) =>
+                      setScanOptionsDraft((current) => ({
+                        ...current,
+                        addToNormalModeLibrary: event.target.checked,
+                        addToGentleModeLibrary: event.target.checked
+                          ? false
+                          : current.addToGentleModeLibrary
+                      }))
+                    }
+                    type="checkbox"
+                  />
+                  <span>Add to Normal Mode library</span>
+                </label>
+                <label className="toggle-field">
+                  <input
+                    checked={scanOptionsDraft.addToGentleModeLibrary}
+                    onChange={(event) =>
+                      setScanOptionsDraft((current) => ({
+                        ...current,
+                        addToGentleModeLibrary: event.target.checked,
+                        addToNormalModeLibrary: event.target.checked
+                          ? false
+                          : current.addToNormalModeLibrary
+                      }))
+                    }
+                    type="checkbox"
+                  />
+                  <span>Add to Gentle Mode library</span>
+                </label>
+              </div>
+            </div>
+
             <div className="inline-actions">
               <button
                 className="primary-button"
                 onClick={() => void handleConfirmScanOptions()}
                 type="button"
               >
-                Choose folder
+                Choose folder to scan
               </button>
               <button
                 className="ghost-button"
@@ -1610,6 +2545,109 @@ export function App() {
             width: selectionBox.width
           }}
         />
+      )}
+
+      {contextMenu && (
+        <div
+          className="ctx-backdrop"
+          onClick={() => setContextMenu(null)}
+          onContextMenu={(e) => { e.preventDefault(); setContextMenu(null); }}
+        >
+          <ul
+            className="ctx-menu"
+            onClick={(e) => e.stopPropagation()}
+            style={{ left: contextMenu.x, top: contextMenu.y }}
+          >
+            <li className="ctx-title">{contextMenu.movie.title}</li>
+            <li className="ctx-sep" />
+            <li>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  void loadMovieIntoPlayer(contextMenu.movie);
+                  setActivePage("player");
+                  setContextMenu(null);
+                }}
+                type="button"
+              >
+                ▶ Open in built-in player
+              </button>
+            </li>
+            <li>
+              <button
+                className="ctx-item"
+                onClick={() => { void desktopApi?.openFile(contextMenu.movie.sourcePath); setContextMenu(null); }}
+                type="button"
+              >
+                ↗ Play with external app
+              </button>
+            </li>
+            <li>
+              <button
+                className="ctx-item"
+                onClick={() => { void desktopApi?.showInFolder(contextMenu.movie.sourcePath); setContextMenu(null); }}
+                type="button"
+              >
+                📂 Show in File Explorer
+              </button>
+            </li>
+            <li className="ctx-sep" />
+            <li>
+              <button
+                className="ctx-item"
+                onClick={() => { void handleRefreshSelectedPosters([contextMenu.movie.id]); setContextMenu(null); }}
+                type="button"
+              >
+                🔄 Regenerate poster
+              </button>
+            </li>
+            <li className="ctx-sep" />
+            <li>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  const target = contextMenu.movie.libraryMode === "normal" ? "gentle" : "normal";
+                  void handleMoveOne(contextMenu.movie.id, target);
+                  setContextMenu(null);
+                }}
+                type="button"
+              >
+                → Move to {contextMenu.movie.libraryMode === "normal" ? "gentle" : "normal"}
+              </button>
+            </li>
+            <li className="ctx-sep" />
+            <li>
+              <button
+                className="ctx-item"
+                onClick={() => { toggleSelected(contextMenu.movie.id); setContextMenu(null); }}
+                type="button"
+              >
+                {selectedIdSet.has(contextMenu.movie.id) ? "✓ Deselect" : "☐ Select"}
+              </button>
+            </li>
+            <li className="ctx-sep" />
+            <li>
+              <button
+                className="ctx-item"
+                onClick={() => { void navigator.clipboard.writeText(contextMenu.movie.sourcePath); setContextMenu(null); }}
+                type="button"
+              >
+                📋 Copy file path
+              </button>
+            </li>
+            {contextMenu.movie.videoId && (
+              <li>
+                <button
+                  className="ctx-item"
+                  onClick={() => { void navigator.clipboard.writeText(contextMenu.movie.videoId!); setContextMenu(null); }}
+                  type="button"
+                >
+                  🆔 Copy DVD ID
+                </button>
+              </li>
+            )}
+          </ul>
+        </div>
       )}
     </div>
   );

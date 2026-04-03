@@ -4,6 +4,7 @@ import type { DatabaseClient } from "../database/database";
 import { probeVideoFile, runFfmpeg } from "./ffmpegService";
 import {
   enrichMoviePoster,
+  enrichActressPhotos,
   fetchOnlineMovieMetadataByVideoId,
   type OnlineMovieMetadata
 } from "./metadataService";
@@ -71,7 +72,8 @@ type ValidationResult =
 export const DEFAULT_SCAN_OPTIONS: ScanAutomationOptions = {
   importOnlyCompleteVideos: true,
   importBetterQuality: true,
-  moveRename: true,
+  moveRename: false,
+  copyToLibrary: false,
   scanAllSubfolders: true,
   resolveLongPath: true,
   autoConvertToMp4: false,
@@ -80,6 +82,14 @@ export const DEFAULT_SCAN_OPTIONS: ScanAutomationOptions = {
   addToGentleModeLibrary: false
 };
 
+export interface CancelToken {
+  cancelled: boolean;
+}
+
+export function createCancelToken(): CancelToken {
+  return { cancelled: false };
+}
+
 export async function scanLibraries(
   database: DatabaseClient,
   rootsToScan: LibraryRoots = database.getRoots(),
@@ -87,10 +97,12 @@ export async function scanLibraries(
     mode?: ScanMode;
     onProgress?: (progress: ScanProgress) => void;
     scanOptions?: Partial<ScanAutomationOptions>;
+    cancelToken?: CancelToken;
   }
 ): Promise<ScanSummary> {
   const mode = options?.mode ?? "all";
   const onProgress = options?.onProgress;
+  const cancelToken = options?.cancelToken;
   const scanOptions = {
     ...DEFAULT_SCAN_OPTIONS,
     ...options?.scanOptions
@@ -182,9 +194,11 @@ export async function scanLibraries(
   );
 
   for (const group of processingGroups) {
+    if (cancelToken?.cancelled) break;
     let importedFromGroup = false;
 
     for (const candidate of group) {
+      if (cancelToken?.cancelled) break;
       onProgress?.({
         stage: "processing",
         mode,
@@ -229,6 +243,11 @@ export async function scanLibraries(
           candidate.parsed.videoId
         );
         const actresses = onlineMetadata?.actresses ?? [];
+
+        // Fetch actress profile photos in background (best-effort)
+        if (actresses.length > 0) {
+          void enrichActressPhotos(database, actresses);
+        }
         const subtitles = scanOptions.autoMatchSubtitle
           ? await findMatchingSubtitleCandidates(candidate.videoFile)
           : [];
@@ -304,8 +323,10 @@ export async function scanLibraries(
     }
   }
 
+  const wasCancelled = Boolean(cancelToken?.cancelled);
+
   onProgress?.({
-    stage: "completed",
+    stage: wasCancelled ? "cancelled" : "completed",
     mode,
     currentRoot: null,
     currentFile: null,
@@ -313,7 +334,9 @@ export async function scanLibraries(
     totalFiles,
     imported,
     skipped,
-    message: `Processed ${processedFiles} files.`
+    message: wasCancelled
+      ? `Scan stopped after ${processedFiles} files. Imported ${imported}.`
+      : `Processed ${processedFiles} files.`
   });
 
   return {
@@ -323,7 +346,7 @@ export async function scanLibraries(
     errors,
     invalidFiles,
     scannedRoots: rootsToScan,
-    cancelled: false
+    cancelled: wasCancelled
   };
 }
 

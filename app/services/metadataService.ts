@@ -343,6 +343,46 @@ export async function fetchOnlineMovieMetadataByVideoId(
   return null;
 }
 
+export async function enrichActressPhotos(
+  database: DatabaseClient,
+  actresses: string[]
+): Promise<void> {
+  for (const actress of actresses) {
+    if (!actress.trim()) continue;
+    if (database.getActressPhoto(actress)) continue; // already cached
+    try {
+      const photoUrl = await fetchActressPhotoFromJavDatabase(actress);
+      if (photoUrl) {
+        database.setActressPhoto(actress, photoUrl);
+      }
+    } catch {
+      // silently skip — photo fetch is best-effort
+    }
+  }
+}
+
+async function fetchActressPhotoFromJavDatabase(name: string): Promise<string | null> {
+  const slug = name.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "");
+  const response = await fetch(`https://www.javdatabase.com/idols/${slug}/`, {
+    headers: {
+      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+    }
+  });
+
+  if (!response.ok) return null;
+
+  const html = await response.text();
+  // Try og:image first (usually a headshot for idol pages)
+  const ogMatch = html.match(/property="og:image"\s+content="([^"]+)"/i);
+  if (ogMatch?.[1]) return ogMatch[1];
+
+  // Fallback: look for idol image pattern
+  const imgMatch = html.match(/<img[^>]+class="[^"]*idol[^"]*"[^>]+src="([^"]+)"/i);
+  return imgMatch?.[1] ?? null;
+}
+
 async function fetchJavDatabaseMetadata(
   videoId: string
 ): Promise<OnlineMovieMetadata | null> {

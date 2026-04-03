@@ -6,12 +6,29 @@ export type AppPage =
   | "library"
   | "search"
   | "actresses"
+  | "player"
   | "settings";
 
 export interface SubtitleRecord {
   id: string;
   language: string;
   path: string;
+}
+
+export interface OnlineSubtitleResult {
+  id: string;
+  title: string;
+  language: string;
+  languageCode: string;
+  downloadUrl: string;
+}
+
+export interface PlayerSettings {
+  defaultVolume: number;
+  subtitleFontSize: number;
+  subtitleColor: string;
+  autoPlayNext: boolean;
+  rememberPosition: boolean;
 }
 
 export interface MovieRecord {
@@ -101,12 +118,15 @@ export interface OrganizationSettings {
   normalPathTemplate: string;
   gentlePathTemplate: string;
   fileNameTemplate: string;
+  normalLibraryPath: string;
+  gentleLibraryPath: string;
 }
 
 export interface ScanAutomationOptions {
   importOnlyCompleteVideos: boolean;
   importBetterQuality: boolean;
   moveRename: boolean;
+  copyToLibrary: boolean;
   scanAllSubfolders: boolean;
   resolveLongPath: boolean;
   autoConvertToMp4: boolean;

@@ -53,11 +53,19 @@ export interface LibraryRoots {
   gentle: string[];
 }
 
+export interface SubtitleScanResult {
+  total: number;
+  matched: number;
+  skipped: number;
+  unmatched: number;
+}
+
 export interface AppShellState {
   version: string;
   platform: string;
   gentleUnlocked: boolean;
   roots: LibraryRoots;
+  subtitleDirs: string[];
   starterPinHint: string;
   metadataSettings: MetadataSettings;
   organizationSettings: OrganizationSettings;
@@ -67,6 +75,20 @@ export interface ScanRejectedFile {
   path: string;
   reason: string;
   status: "incomplete" | "corrupt" | "invalid";
+}
+
+export interface DuplicateFile {
+  path: string;
+  resolution: string;
+  fileSize: number;
+  autoSelected: boolean;
+}
+
+export interface DuplicateGroup {
+  key: string;
+  videoId: string | null;
+  title: string;
+  files: DuplicateFile[];
 }
 
 export interface PosterBackfillSummary {
@@ -82,6 +104,7 @@ export interface ScanSummary {
   skipped: number;
   errors: string[];
   invalidFiles: ScanRejectedFile[];
+  duplicateGroups: DuplicateGroup[];
   scannedRoots: LibraryRoots;
   cancelled: boolean;
 }

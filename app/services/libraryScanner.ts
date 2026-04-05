@@ -15,6 +15,8 @@ import {
   writeMovieNfo
 } from "./libraryLayout";
 import type {
+  DuplicateFile,
+  DuplicateGroup,
   LibraryMode,
   LibraryRoots,
   OrganizationSettings,
@@ -163,6 +165,19 @@ export async function scanLibraries(
     }
   }
 
+  // Deduplicate candidates by resolved file path (handles overlapping scan roots)
+  const seenPaths = new Set<string>();
+  const uniqueCandidates: ScanCandidate[] = [];
+  for (const c of candidates) {
+    const normalized = path.resolve(c.videoFile).toLowerCase();
+    if (!seenPaths.has(normalized)) {
+      seenPaths.add(normalized);
+      uniqueCandidates.push(c);
+    }
+  }
+  candidates.length = 0;
+  candidates.push(...uniqueCandidates);
+
   const totalFiles = candidates.length;
   if (totalFiles === 0) {
     onProgress?.({
@@ -183,6 +198,7 @@ export async function scanLibraries(
       skipped,
       errors,
       invalidFiles,
+      duplicateGroups: [],
       scannedRoots: rootsToScan,
       cancelled: false
     };
@@ -192,6 +208,23 @@ export async function scanLibraries(
     candidates,
     scanOptions.importBetterQuality
   );
+
+  // Collect groups that have more than one file (duplicates) for user review
+  const duplicateGroups: DuplicateGroup[] = processingGroups
+    .filter((group) => group.length > 1)
+    .map((group) => ({
+      key: group[0].parsed.videoId
+        ? `id:${normalizeForKey(group[0].parsed.videoId)}`
+        : `title:${normalizeForKey(group[0].parsed.title)}`,
+      videoId: group[0].parsed.videoId,
+      title: group[0].parsed.title,
+      files: group.map((c, i): DuplicateFile => ({
+        path: c.videoFile,
+        resolution: c.parsed.resolution,
+        fileSize: c.fileSize,
+        autoSelected: i === 0
+      }))
+    }));
 
   for (const group of processingGroups) {
     if (cancelToken?.cancelled) break;
@@ -345,6 +378,7 @@ export async function scanLibraries(
     skipped,
     errors,
     invalidFiles,
+    duplicateGroups,
     scannedRoots: rootsToScan,
     cancelled: wasCancelled
   };
@@ -389,12 +423,12 @@ async function findMatchingSubtitleCandidates(
     .filter((entry) =>
       SUBTITLE_EXTENSIONS.includes(path.extname(entry.name).toLowerCase())
     )
-    .filter((entry) =>
-      path
-        .basename(entry.name, path.extname(entry.name))
-        .toLowerCase()
-        .startsWith(basename)
-    )
+    .filter((entry) => {
+      const subBasename = path.basename(entry.name, path.extname(entry.name)).toLowerCase();
+      // Match if subtitle name starts with video name (exact/extended subtitles)
+      // OR video name starts with subtitle name (short subtitle like "IPX-787.srt" for "IPX-787 Full Title.mp4")
+      return subBasename.startsWith(basename) || basename.startsWith(subBasename);
+    })
     .map((entry) => ({
       language: extractSubtitleLanguage(entry.name),
       path: path.join(directory, entry.name)

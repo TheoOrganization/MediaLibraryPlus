@@ -1,9 +1,11 @@
 import path from "node:path";
-import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import fs from "node:fs/promises";
+import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from "electron";
 import { DatabaseClient } from "../database/database";
 import { moveMovieToMode } from "../services/fileService";
 import { DEFAULT_SCAN_OPTIONS, scanLibraries, createCancelToken, type CancelToken } from "../services/libraryScanner";
 import { enrichMoviePoster } from "../services/metadataService";
+import { extractVideoId, extractVideoIdCandidates } from "../shared/videoId";
 import type {
   AppShellState,
   MetadataSettings,
@@ -17,7 +19,8 @@ import type {
   ScanAutomationOptions,
   ScanMode,
   ScanProgress,
-  ScanSummary
+  ScanSummary,
+  SubtitleScanResult
 } from "../shared/contracts";
 
 let mainWindow: BrowserWindow | null = null;
@@ -33,6 +36,7 @@ function createWindow(): void {
     minHeight: 760,
     title: "MLA+",
     backgroundColor: "#0f1217",
+    show: false,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -40,9 +44,17 @@ function createWindow(): void {
     }
   });
 
+  mainWindow.once("ready-to-show", () => {
+    mainWindow?.show();
+  });
+
   const rendererUrl = process.env.ELECTRON_RENDERER_URL;
   if (rendererUrl) {
     void mainWindow.loadURL(rendererUrl);
+    // Open DevTools in development when running the renderer server
+    if (process.env.ELECTRON_RENDERER_URL || process.env.DEBUG_ELECTRON) {
+      mainWindow.webContents.openDevTools();
+    }
   } else {
     void mainWindow.loadFile(path.join(__dirname, "../renderer/index.html"));
   }
@@ -54,6 +66,7 @@ function buildShellState(): AppShellState {
     platform: process.platform,
     gentleUnlocked,
     roots: database.getRoots(),
+    subtitleDirs: database.getSubtitleDirs(),
     starterPinHint: database.getStarterPinHint(),
     metadataSettings: database.getMetadataSettings(),
     organizationSettings: database.getOrganizationSettings()
@@ -71,6 +84,7 @@ function emptyScanSummary(scannedRoots?: LibraryRoots): ScanSummary {
     skipped: 0,
     errors: [],
     invalidFiles: [],
+    duplicateGroups: [],
     scannedRoots: scannedRoots ?? {
       normal: [],
       gentle: []
@@ -192,51 +206,75 @@ async function backfillMoviePosters(
 }
 
 async function fetchSubtitleCatResults(query: string): Promise<OnlineSubtitleResult[]> {
+  const HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.5"
+  };
+
   try {
-    const url = `https://www.subtitlecat.com/index.php?search=${encodeURIComponent(query)}`;
-    const response = await fetch(url, {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "en-US,en;q=0.5"
-      }
-    });
-    if (!response.ok) return [];
-    const html = await response.text();
-    const results: OnlineSubtitleResult[] = [];
+    // Step 1: search page → collect group detail page links
+    const searchUrl = `https://www.subtitlecat.com/index.php?search=${encodeURIComponent(query)}`;
+    const searchResp = await fetch(searchUrl, { headers: HEADERS });
+    if (!searchResp.ok) return [];
+    const searchHtml = await searchResp.text();
 
-    // Match subtitle rows — subtitlecat uses table rows with links
-    const rowRegex = /<tr[^>]*>[\s\S]*?<\/tr>/gi;
-    const rows = html.match(rowRegex) ?? [];
-
-    for (const row of rows) {
-      // Extract download link: /sub/XXXXXX/ or similar
-      const linkMatch = row.match(/href="(\/[^"]*(?:download|sub)[^"]*\.srt[^"]*)"/i)
-        ?? row.match(/href="(\/index\.php\?id=\d+[^"]*)"/i)
-        ?? row.match(/href="(\/[^"]*sub[^"]*\d+[^"]*)"/i);
-      if (!linkMatch) continue;
-
-      const rawUrl = linkMatch[1];
-      const downloadUrl = rawUrl.startsWith("http") ? rawUrl : `https://www.subtitlecat.com${rawUrl}`;
-
-      // Extract language from flag img alt or lang cell
-      const langMatch = row.match(/alt="([^"]{2,30})"\s+(?:class|title)="[^"]*flag/i)
-        ?? row.match(/<td[^>]*>([A-Za-z ]{3,30})<\/td>/i);
-      const language = langMatch?.[1]?.trim() ?? "Unknown";
-      const langCode = language.toLowerCase().slice(0, 2);
-
-      // Extract title
-      const titleMatch = row.match(/<a[^>]+href="[^"]*"[^>]*>([^<]{3,})<\/a>/i);
-      const title = titleMatch?.[1]?.trim() ?? query;
-
-      const id = `${langCode}-${results.length}`;
-      // Avoid duplicates
-      if (!results.some((r) => r.downloadUrl === downloadUrl)) {
-        results.push({ id, title, language, languageCode: langCode, downloadUrl });
+    // Each row: <a href="subs/1354/MIAB-603-title.html">Title</a>
+    const groupRegex = /href="subs\/(\d+)\/([^"]+\.html)"/gi;
+    const groups: { id: string; path: string; title: string }[] = [];
+    let m: RegExpExecArray | null;
+    while ((m = groupRegex.exec(searchHtml)) !== null) {
+      const subId = m[1];
+      const filename = m[2];
+      const title = decodeURIComponent(filename.replace(/\.html$/, "").replace(/-/g, " "));
+      // avoid header/nav false positives
+      if (subId && filename.toLowerCase().includes(query.toLowerCase().replace(/-/g, "").slice(0, 4))) {
+        groups.push({ id: subId, path: `/subs/${subId}/${filename}`, title });
+      } else if (subId && filename !== "enterprise.php" && filename !== "upload.php") {
+        groups.push({ id: subId, path: `/subs/${subId}/${filename}`, title });
       }
     }
 
-    return results.slice(0, 30);
+    if (groups.length === 0) return [];
+
+    // Step 2: fetch each detail page in parallel, extract green-link download entries
+    const results: OnlineSubtitleResult[] = [];
+    await Promise.all(groups.map(async (group) => {
+      try {
+        const detailResp = await fetch(`https://www.subtitlecat.com${group.path}`, { headers: HEADERS });
+        if (!detailResp.ok) return;
+        const detailHtml = await detailResp.text();
+
+        // Each language block: <div class="sub-single">...</div>
+        const blockRegex = /<div class="sub-single">([\s\S]*?)<\/div>\s*(?:<\/div>|<!--)/gi;
+        let bm: RegExpExecArray | null;
+        while ((bm = blockRegex.exec(detailHtml)) !== null) {
+          const block = bm[1];
+
+          // Only process blocks that have a download link (green-link), not translate buttons
+          const dlMatch = block.match(/href="(\/subs\/\d+\/[^"]+\.srt)"\s+class="green-link"/i)
+            ?? block.match(/class="green-link"[^>]*href="(\/subs\/\d+\/[^"]+\.srt)"/i);
+          if (!dlMatch) continue;
+
+          const downloadUrl = `https://www.subtitlecat.com${dlMatch[1]}`;
+
+          // Language code from img alt="..."
+          const codeMatch = block.match(/alt="([a-zA-Z-]{2,10})"\s+class="flag"/i);
+          const langCode = (codeMatch?.[1] ?? "").toLowerCase();
+
+          // Language name from <span>Name</span>
+          const nameMatch = block.match(/<span>([A-Za-z ()[\]/\-]{2,40})<\/span>/);
+          const language = nameMatch?.[1]?.trim() ?? langCode;
+
+          const id = `${group.id}-${langCode || results.length}`;
+          if (!results.some((r) => r.downloadUrl === downloadUrl)) {
+            results.push({ id, title: group.title, language, languageCode: langCode, downloadUrl });
+          }
+        }
+      } catch { /* skip group */ }
+    }));
+
+    return results;
   } catch {
     return [];
   }
@@ -436,6 +474,26 @@ function registerHandlers(): void {
   });
 
   ipcMain.handle(
+    "duplicates:resolve",
+    async (_event, keepPath: string, deletePaths: string[]) => {
+      const fsPromises = await import("node:fs/promises");
+      for (const delPath of deletePaths) {
+        try {
+          await fsPromises.unlink(delPath);
+        } catch {
+          // file may already be gone — ignore
+        }
+      }
+      // If the kept file isn't in the DB yet (edge case), re-scan will catch it.
+      // If the deleted file was imported, remove it from DB.
+      for (const delPath of deletePaths) {
+        const id = database.findMovieIdBySourcePath(delPath);
+        if (id) database.deleteMovie(id);
+      }
+    }
+  );
+
+  ipcMain.handle(
     "movies:moveMode",
     async (_event, movieId: string, mode: LibraryMode) => {
       return moveMovieToMode(database, movieId, mode);
@@ -513,16 +571,98 @@ function registerHandlers(): void {
   });
 
   ipcMain.handle("player:getFileUrl", (_event, filePath: string): string => {
-    // Convert Windows backslashes and return file:// URL for the renderer
     const normalized = filePath.replace(/\\/g, "/");
-    return `file:///${normalized}`;
+    return `app-media:///${normalized}`;
+  });
+
+  // ── Subtitle directory management ─────────────────────────────────────────
+
+  ipcMain.handle("subtitle:addDir", async (): Promise<AppShellState> => {
+    const result = await dialog.showOpenDialog(mainWindow!, {
+      title: "Choose subtitle files folder",
+      properties: ["openDirectory", "createDirectory"]
+    });
+    if (!result.canceled && result.filePaths.length > 0) {
+      const dirs = database.getSubtitleDirs();
+      database.setSubtitleDirs([...dirs, ...result.filePaths]);
+    }
+    return buildShellState();
+  });
+
+  ipcMain.handle("subtitle:removeDir", (_event, dir: string): AppShellState => {
+    const dirs = database.getSubtitleDirs().filter((d) => d !== dir);
+    database.setSubtitleDirs(dirs);
+    return buildShellState();
+  });
+
+  ipcMain.handle("subtitle:scan", async (): Promise<SubtitleScanResult> => {
+    const dirs = database.getSubtitleDirs();
+    const SUB_EXTS = new Set([".srt", ".ass", ".vtt", ".ssa"]);
+    let total = 0, matched = 0, skipped = 0, unmatched = 0;
+
+    async function walkDir(dir: string): Promise<void> {
+      let entries;
+      try {
+        entries = await fs.readdir(dir, { withFileTypes: true });
+      } catch { return; }
+
+      for (const entry of entries) {
+        const fullPath = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          await walkDir(fullPath);
+        } else if (entry.isFile() && SUB_EXTS.has(path.extname(entry.name).toLowerCase())) {
+          total++;
+          const stem = path.basename(entry.name, path.extname(entry.name));
+          // Try all videoId candidates from filename stem
+          const vidCandidates = extractVideoIdCandidates(stem);
+          let movie: { id: string; title: string } | null = null;
+          for (const vid of vidCandidates) {
+            movie = database.getMovieByVideoId(vid);
+            if (movie) break;
+          }
+          if (!movie) { unmatched++; continue; }
+          // Detect language from filename suffix e.g. "MIAB-603.en.srt" → "en"
+          const parts = stem.split(".");
+          const langPart = parts.length >= 2 ? parts[parts.length - 1] : "";
+          const language = langPart.length >= 2 && langPart.length <= 5 ? langPart : "Unknown";
+          try {
+            database.upsertSubtitle(movie.id, fullPath, language);
+            matched++;
+          } catch {
+            skipped++;
+          }
+        }
+      }
+    }
+
+    for (const dir of dirs) {
+      await walkDir(dir);
+    }
+
+    return { total, matched, skipped, unmatched };
   });
 }
 
 app.commandLine.appendSwitch("disable-gpu-shader-disk-cache");
 app.commandLine.appendSwitch("disable-http-cache");
+app.commandLine.appendSwitch("in-process-gpu");
+app.commandLine.appendSwitch("disable-gpu-sandbox");
+app.disableHardwareAcceleration();
+
+// Register custom media scheme so the renderer can load local files
+// regardless of whether it's served from http:// (dev) or file:// (prod)
+protocol.registerSchemesAsPrivileged([
+  { scheme: "app-media", privileges: { secure: true, standard: false, stream: true, supportFetchAPI: true } }
+]);
 
 app.whenReady().then(() => {
+  // Serve local media files via app-media:///path/to/file so the renderer
+  // can play them regardless of HTTP vs file origin (Chromium blocks file://)
+  protocol.handle("app-media", (request) => {
+    const filePath = request.url.slice("app-media:///".length);
+    return net.fetch(`file:///${filePath}`);
+  });
+
   const databasePath = path.join(app.getPath("userData"), "mla-plus.db");
   database = new DatabaseClient(databasePath);
   registerHandlers();

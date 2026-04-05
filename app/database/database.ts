@@ -255,6 +255,11 @@ export class DatabaseClient {
     transaction();
   }
 
+  deleteMovie(id: string): void {
+    this.db.prepare("DELETE FROM subtitles WHERE movie_id = ?").run(id);
+    this.db.prepare("DELETE FROM movies WHERE id = ?").run(id);
+  }
+
   updateMovieLocation(id: string, input: UpdateMovieLocationInput): void {
     this.db
       .prepare(
@@ -324,6 +329,38 @@ export class DatabaseClient {
       gentle: Array.from(new Set(roots.gentle))
     };
     this.setSetting("library_roots", JSON.stringify(normalized));
+  }
+
+  getSubtitleDirs(): string[] {
+    const raw = this.getSetting("subtitle_dirs");
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      return Array.isArray(parsed) ? (parsed as string[]).filter((d) => typeof d === "string") : [];
+    } catch {
+      return [];
+    }
+  }
+
+  setSubtitleDirs(dirs: string[]): void {
+    this.setSetting("subtitle_dirs", JSON.stringify(Array.from(new Set(dirs))));
+  }
+
+  getMovieByVideoId(videoId: string): { id: string; title: string } | null {
+    const row = this.db
+      .prepare("SELECT id, title FROM movies WHERE LOWER(video_id) = LOWER(?)")
+      .get(videoId) as { id: string; title: string } | undefined;
+    return row ?? null;
+  }
+
+  upsertSubtitle(movieId: string, subtitlePath: string, language: string): void {
+    const id = this.createSubtitleId(movieId, subtitlePath);
+    this.db
+      .prepare(
+        `INSERT INTO subtitles (id, movie_id, language, path) VALUES (?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET language = excluded.language, path = excluded.path`
+      )
+      .run(id, movieId, language, subtitlePath);
   }
 
   verifyGentlePin(pin: string): boolean {

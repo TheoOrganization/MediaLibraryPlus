@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type {
   AppShellState,
+  DuplicateGroup,
   MetadataSettings,
   LibraryMode,
   MovieRecord,
@@ -10,7 +11,8 @@ import type {
   PosterBackfillSummary,
   ScanAutomationOptions,
   ScanProgress,
-  ScanSummary
+  ScanSummary,
+  SubtitleScanResult
 } from "../shared/contracts";
 
 const api = {
@@ -73,7 +75,15 @@ const api = {
     return () => {
       ipcRenderer.removeListener("scan:progress", listener);
     };
-  }
+  },
+  resolveDuplicate: (keepPath: string, deletePaths: string[]): Promise<void> =>
+    ipcRenderer.invoke("duplicates:resolve", keepPath, deletePaths),
+  addSubtitleDir: (): Promise<AppShellState> =>
+    ipcRenderer.invoke("subtitle:addDir"),
+  removeSubtitleDir: (dir: string): Promise<AppShellState> =>
+    ipcRenderer.invoke("subtitle:removeDir", dir),
+  scanSubtitleDirs: (): Promise<SubtitleScanResult> =>
+    ipcRenderer.invoke("subtitle:scan"),
 };
 
 contextBridge.exposeInMainWorld("desktopApi", api);

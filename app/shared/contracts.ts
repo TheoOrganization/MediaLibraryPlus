@@ -21,6 +21,7 @@ export interface OnlineSubtitleResult {
   language: string;
   languageCode: string;
   downloadUrl: string;
+  downloads: number;
 }
 
 export interface PlayerSettings {

@@ -1758,6 +1758,13 @@ code {
   color: var(--muted);
 }
 
+.player-sub-result-downloads {
+  font-size: 0.68rem;
+  color: var(--primary);
+  font-weight: 600;
+  margin-left: auto;
+}
+
 .player-sub-download-btn {
   flex-shrink: 0;
   padding: 0.2rem 0.6rem;

@@ -2033,6 +2033,9 @@ export function App() {
                         <div className="player-sub-result-info">
                           <span className="player-sub-result-title">{sub.title}</span>
                           <span className="player-sub-result-lang">{sub.language}</span>
+                          {sub.downloads > 0 && (
+                            <span className="player-sub-result-downloads">⬇ {sub.downloads}</span>
+                          )}
                         </div>
                         <button
                           className="player-sub-download-btn"

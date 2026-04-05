@@ -219,20 +219,21 @@ async function fetchSubtitleCatResults(query: string): Promise<OnlineSubtitleRes
     if (!searchResp.ok) return [];
     const searchHtml = await searchResp.text();
 
-    // Each row: <a href="subs/1354/MIAB-603-title.html">Title</a>
-    const groupRegex = /href="subs\/(\d+)\/([^"]+\.html)"/gi;
-    const groups: { id: string; path: string; title: string }[] = [];
-    let m: RegExpExecArray | null;
-    while ((m = groupRegex.exec(searchHtml)) !== null) {
-      const subId = m[1];
-      const filename = m[2];
+    // Each row: <a href="subs/1354/MIAB-603-title.html">Title</a>  downloads count in same <tr>
+    const groups: { id: string; path: string; title: string; downloads: number }[] = [];
+    // Parse full table rows to capture download counts alongside hrefs
+    const rowRegex = /<tr>([\s\S]*?)<\/tr>/gi;
+    let row: RegExpExecArray | null;
+    while ((row = rowRegex.exec(searchHtml)) !== null) {
+      const rowHtml = row[1];
+      const linkMatch = /href="subs\/(\d+)\/([^"]+\.html)"/.exec(rowHtml);
+      if (!linkMatch) continue;
+      const subId = linkMatch[1];
+      const filename = linkMatch[2];
       const title = decodeURIComponent(filename.replace(/\.html$/, "").replace(/-/g, " "));
-      // avoid header/nav false positives
-      if (subId && filename.toLowerCase().includes(query.toLowerCase().replace(/-/g, "").slice(0, 4))) {
-        groups.push({ id: subId, path: `/subs/${subId}/${filename}`, title });
-      } else if (subId && filename !== "enterprise.php" && filename !== "upload.php") {
-        groups.push({ id: subId, path: `/subs/${subId}/${filename}`, title });
-      }
+      const dlCountMatch = /(\d+)\s+downloads?/i.exec(rowHtml);
+      const downloads = dlCountMatch ? parseInt(dlCountMatch[1], 10) : 0;
+      groups.push({ id: subId, path: `/subs/${subId}/${filename}`, title, downloads });
     }
 
     if (groups.length === 0) return [];
@@ -269,13 +270,13 @@ async function fetchSubtitleCatResults(query: string): Promise<OnlineSubtitleRes
 
           const id = `${group.id}-${langCode || results.length}`;
           if (!results.some((r) => r.downloadUrl === downloadUrl)) {
-            results.push({ id, title: group.title, language, languageCode: langCode, downloadUrl });
+            results.push({ id, title: group.title, language, languageCode: langCode, downloadUrl, downloads: group.downloads });
           }
         }
       } catch { /* skip group */ }
     }));
 
-    return results;
+    return results.sort((a, b) => b.downloads - a.downloads);
   } catch {
     return [];
   }

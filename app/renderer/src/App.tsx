@@ -149,6 +149,7 @@ export function App() {
     autoPlayNext: false, rememberPosition: true
   });
   const [playerShowMovieList, setPlayerShowMovieList] = useState(false);
+  const [playerHoveredMovieId, setPlayerHoveredMovieId] = useState<string | null>(null);
   const [playerRate, setPlayerRate] = useState(1);
   const selectedMovie = movies.find((movie) => movie.id === selectedMovieId) ?? null;
   const sortedMovies = useMemo(() => [...movies].sort((a, b) => {
@@ -1756,46 +1757,15 @@ export function App() {
           const allPlayerMovies = allMoviesPool.length > 0 ? allMoviesPool : movies;
           return (
             <section className="page player-page">
-              {/* Top bar: movie selector */}
+              {/* Top bar: now-playing title + actions */}
               <div className="player-topbar">
-                <div className="player-movie-selector">
-                  <button
-                    className="player-movie-pick-btn"
-                    onClick={() => setPlayerShowMovieList((v) => !v)}
-                    type="button"
-                  >
-                    {playerMovie ? (
-                      <>
-                        {playerMovie.posterUrl && (
-                          <img src={playerMovie.posterUrl} alt="" className="player-pick-thumb" />
-                        )}
-                        <span className="player-pick-title">{playerMovie.title}</span>
-                      </>
-                    ) : (
-                      <span className="player-pick-title">▾ Select a movie</span>
-                    )}
-                    <span style={{ marginLeft: "auto", opacity: 0.5 }}>▾</span>
-                  </button>
-                  {playerShowMovieList && (
-                    <div className="player-movie-dropdown">
-                      {allPlayerMovies.length === 0 ? (
-                        <p className="subtle" style={{ padding: "1rem" }}>No movies in library</p>
-                      ) : allPlayerMovies.map((m) => (
-                        <button
-                          key={m.id}
-                          className={`player-movie-item${m.id === playerMovieId ? " active" : ""}`}
-                          onClick={() => { void loadMovieIntoPlayer(m); setPlayerShowMovieList(false); }}
-                          type="button"
-                        >
-                          {m.posterUrl && <img src={m.posterUrl} alt="" className="player-dropdown-thumb" />}
-                          <div className="player-dropdown-info">
-                            <strong>{m.title}</strong>
-                            <small>{m.videoId ?? m.libraryMode} · {m.year ?? "?"}</small>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
+                <div className="player-now-playing">
+                  {playerMovie?.posterUrl && (
+                    <img src={playerMovie.posterUrl} alt="" className="player-pick-thumb" />
                   )}
+                  <span className="player-pick-title">
+                    {playerMovie ? playerMovie.title : "No movie selected"}
+                  </span>
                 </div>
                 <div className="player-topbar-actions">
                   <button
@@ -1806,6 +1776,47 @@ export function App() {
                   >
                     CC {playerSubSearching ? "…" : playerSubtitles.length > 0 ? `(${playerSubtitles.length})` : ""}
                   </button>
+                  {/* Compact movie picker next to CC */}
+                  <div className="player-movie-selector">
+                    <button
+                      className={`ghost-button${playerShowMovieList ? " active" : ""}`}
+                      onClick={() => setPlayerShowMovieList((v) => !v)}
+                      type="button"
+                      title="Pick movie"
+                    >
+                      ≡ Movies
+                    </button>
+                    {playerShowMovieList && (
+                      <div className="player-movie-dropdown">
+                        {/* Large poster preview on hover */}
+                        {playerHoveredMovieId && (() => {
+                          const hm = allPlayerMovies.find((x) => x.id === playerHoveredMovieId);
+                          return hm?.posterUrl ? (
+                            <div className="player-poster-preview">
+                              <img src={hm.posterUrl} alt={hm.title} />
+                            </div>
+                          ) : null;
+                        })()}
+                        {allPlayerMovies.length === 0 ? (
+                          <p className="subtle" style={{ padding: "1rem" }}>No movies in library</p>
+                        ) : allPlayerMovies.map((m) => (
+                          <button
+                            key={m.id}
+                            className={`player-movie-item${m.id === playerMovieId ? " active" : ""}`}
+                            onClick={() => { void loadMovieIntoPlayer(m); setPlayerShowMovieList(false); setPlayerHoveredMovieId(null); }}
+                            onMouseEnter={() => setPlayerHoveredMovieId(m.id)}
+                            onMouseLeave={() => setPlayerHoveredMovieId(null)}
+                            type="button"
+                          >
+                            <div className="player-dropdown-info">
+                              <strong>{m.title}</strong>
+                              <small>{m.videoId ?? m.libraryMode} · {m.year ?? "?"}</small>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
 

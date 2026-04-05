@@ -252,8 +252,9 @@ async function fetchSubtitleCatResults(query: string): Promise<OnlineSubtitleRes
           const block = bm[1];
 
           // Only process blocks that have a download link (green-link), not translate buttons
-          const dlMatch = block.match(/href="(\/subs\/\d+\/[^"]+\.srt)"\s+class="green-link"/i)
-            ?? block.match(/class="green-link"[^>]*href="(\/subs\/\d+\/[^"]+\.srt)"/i);
+          // href and class are not adjacent — id= and onclick= appear between them
+          if (!block.includes("green-link")) continue;
+          const dlMatch = block.match(/href="(\/subs\/\d+\/[^"]+\.srt)"/i);
           if (!dlMatch) continue;
 
           const downloadUrl = `https://www.subtitlecat.com${dlMatch[1]}`;

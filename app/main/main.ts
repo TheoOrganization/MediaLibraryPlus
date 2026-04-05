@@ -550,9 +550,15 @@ function registerHandlers(): void {
 
   ipcMain.handle("player:downloadSubtitle", async (_event, url: string): Promise<string | null> => {
     try {
+      // Local file — Node fetch doesn't support file:// so use fs directly
+      if (url.startsWith("file://")) {
+        const filePath = decodeURIComponent(url.replace(/^file:\/{2,3}/, ""));
+        return await fs.readFile(filePath, "utf-8");
+      }
       const response = await fetch(url, {
         headers: {
-          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+          "Referer": "https://www.subtitlecat.com/"
         }
       });
       if (!response.ok) return null;

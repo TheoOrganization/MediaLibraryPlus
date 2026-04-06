@@ -2,7 +2,12 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { PosterVisual } from "../components/PosterVisual";
 import { SamplePosterCard } from "../components/SamplePosterCard";
-import type { MovieRecord } from "../../../shared/contracts";
+import { ScanToast } from "../components/ScanToast";
+import { PinPromptDialog } from "../components/PinPromptDialog";
+import { ContextMenu } from "../components/ContextMenu";
+import { DuplicateResolutionModal } from "../components/DuplicateResolutionModal";
+import { MovieTile } from "../components/MovieTile";
+import type { DuplicateGroup, MovieRecord, ScanProgress } from "../../../shared/contracts";
 
 // ---------------------------------------------------------------------------
 // SamplePosterCard
@@ -123,3 +128,387 @@ function makeMovie(overrides: Partial<MovieRecord> = {}): MovieRecord {
     ...overrides,
   };
 }
+
+// ---------------------------------------------------------------------------
+// ScanToast
+// ---------------------------------------------------------------------------
+describe("ScanToast", () => {
+  function makeScanProgress(overrides: Partial<ScanProgress> = {}): ScanProgress {
+    return {
+      stage: "processing",
+      mode: "normal",
+      currentRoot: null,
+      currentFile: "movie.mp4",
+      processedFiles: 10,
+      totalFiles: 20,
+      imported: 10,
+      skipped: 0,
+      message: "",
+      ...overrides,
+    };
+  }
+
+  it("shows scanning label when isScanning is true", () => {
+    render(
+      <ScanToast
+        scanProgress={makeScanProgress()}
+        isScanning={true}
+        progressPercent={50}
+        scanStageLabel="Importing…"
+        onCancel={() => {}}
+        onDismiss={() => {}}
+      />
+    );
+    expect(screen.getByText(/Scanning/)).toBeInTheDocument();
+  });
+
+  it("shows complete label when isScanning is false", () => {
+    render(
+      <ScanToast
+        scanProgress={makeScanProgress()}
+        isScanning={false}
+        progressPercent={100}
+        scanStageLabel="Done"
+        onCancel={() => {}}
+        onDismiss={() => {}}
+      />
+    );
+    expect(screen.getByText(/Scan complete/)).toBeInTheDocument();
+  });
+
+  it("shows stop button when scanning", () => {
+    render(
+      <ScanToast
+        scanProgress={makeScanProgress()}
+        isScanning={true}
+        progressPercent={30}
+        scanStageLabel="Importing…"
+        onCancel={() => {}}
+        onDismiss={() => {}}
+      />
+    );
+    expect(screen.getByTitle("Stop scan (Esc)")).toBeInTheDocument();
+  });
+
+  it("shows dismiss button when done", () => {
+    render(
+      <ScanToast
+        scanProgress={makeScanProgress()}
+        isScanning={false}
+        progressPercent={100}
+        scanStageLabel="Done"
+        onCancel={() => {}}
+        onDismiss={() => {}}
+      />
+    );
+    expect(screen.getByTitle("Dismiss")).toBeInTheDocument();
+  });
+
+  it("shows progress counts", () => {
+    render(
+      <ScanToast
+        scanProgress={makeScanProgress({ imported: 7, totalFiles: 42 })}
+        isScanning={true}
+        progressPercent={17}
+        scanStageLabel="Stage"
+        onCancel={() => {}}
+        onDismiss={() => {}}
+      />
+    );
+    expect(screen.getByText(/7\/42 movies/)).toBeInTheDocument();
+  });
+
+  it("shows the stage label", () => {
+    render(
+      <ScanToast
+        scanProgress={makeScanProgress()}
+        isScanning={true}
+        progressPercent={50}
+        scanStageLabel="Fetching posters"
+        onCancel={() => {}}
+        onDismiss={() => {}}
+      />
+    );
+    expect(screen.getByText("Fetching posters")).toBeInTheDocument();
+  });
+
+  it("applies 'active' class when scanning", () => {
+    const { container } = render(
+      <ScanToast
+        scanProgress={makeScanProgress()}
+        isScanning={true}
+        progressPercent={50}
+        scanStageLabel="Stage"
+        onCancel={() => {}}
+        onDismiss={() => {}}
+      />
+    );
+    expect((container.firstChild as HTMLElement).className).toContain("active");
+  });
+
+  it("applies 'done' class when not scanning", () => {
+    const { container } = render(
+      <ScanToast
+        scanProgress={makeScanProgress()}
+        isScanning={false}
+        progressPercent={100}
+        scanStageLabel="Stage"
+        onCancel={() => {}}
+        onDismiss={() => {}}
+      />
+    );
+    expect((container.firstChild as HTMLElement).className).toContain("done");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PinPromptDialog
+// ---------------------------------------------------------------------------
+describe("PinPromptDialog", () => {
+  it("renders the unlock heading", () => {
+    render(
+      <PinPromptDialog
+        pinInput=""
+        onPinChange={() => {}}
+        onUnlock={() => {}}
+        onClose={() => {}}
+      />
+    );
+    expect(screen.getByText(/gentle mode/i)).toBeInTheDocument();
+  });
+
+  it("renders the PIN input", () => {
+    render(
+      <PinPromptDialog
+        pinInput="1234"
+        onPinChange={() => {}}
+        onUnlock={() => {}}
+        onClose={() => {}}
+      />
+    );
+    const input = screen.getByPlaceholderText("Enter PIN") as HTMLInputElement;
+    expect(input.value).toBe("1234");
+  });
+
+  it("renders Unlock and Cancel buttons", () => {
+    render(
+      <PinPromptDialog
+        pinInput=""
+        onPinChange={() => {}}
+        onUnlock={() => {}}
+        onClose={() => {}}
+      />
+    );
+    expect(screen.getByRole("button", { name: /unlock/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /cancel/i })).toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// ContextMenu
+// ---------------------------------------------------------------------------
+describe("ContextMenu", () => {
+  const baseMenu = { movie: makeMovie({ title: "Action Flick", videoId: "ACT-001" }), x: 100, y: 200 };
+  const noop = () => {};
+
+  it("shows the movie title in the menu", () => {
+    render(
+      <ContextMenu
+        contextMenu={baseMenu}
+        isSelected={false}
+        onClose={noop} onOpenInPlayer={noop} onOpenExternal={noop}
+        onShowInFolder={noop} onRefreshPoster={noop} onMove={noop}
+        onToggleSelect={noop} onCopyPath={noop}
+      />
+    );
+    expect(screen.getByText("Action Flick")).toBeInTheDocument();
+  });
+
+  it("shows 'Copy DVD ID' when onCopyVideoId is provided", () => {
+    render(
+      <ContextMenu
+        contextMenu={baseMenu}
+        isSelected={false}
+        onClose={noop} onOpenInPlayer={noop} onOpenExternal={noop}
+        onShowInFolder={noop} onRefreshPoster={noop} onMove={noop}
+        onToggleSelect={noop} onCopyPath={noop}
+        onCopyVideoId={noop}
+      />
+    );
+    expect(screen.getByText(/Copy DVD ID/i)).toBeInTheDocument();
+  });
+
+  it("does not show 'Copy DVD ID' when onCopyVideoId is absent", () => {
+    render(
+      <ContextMenu
+        contextMenu={baseMenu}
+        isSelected={false}
+        onClose={noop} onOpenInPlayer={noop} onOpenExternal={noop}
+        onShowInFolder={noop} onRefreshPoster={noop} onMove={noop}
+        onToggleSelect={noop} onCopyPath={noop}
+      />
+    );
+    expect(screen.queryByText(/Copy DVD ID/i)).toBeNull();
+  });
+
+  it("shows 'Deselect' when movie is selected", () => {
+    render(
+      <ContextMenu
+        contextMenu={baseMenu}
+        isSelected={true}
+        onClose={noop} onOpenInPlayer={noop} onOpenExternal={noop}
+        onShowInFolder={noop} onRefreshPoster={noop} onMove={noop}
+        onToggleSelect={noop} onCopyPath={noop}
+      />
+    );
+    expect(screen.getByText(/Deselect/i)).toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// DuplicateResolutionModal
+// ---------------------------------------------------------------------------
+describe("DuplicateResolutionModal", () => {
+  function makeGroup(overrides: Partial<DuplicateGroup> = {}): DuplicateGroup {
+    return {
+      key: "group-1",
+      videoId: "DUP-001",
+      title: "Duplicate Movie",
+      files: [
+        { path: "/lib/a.mp4", resolution: "1080p", fileSize: 1000, autoSelected: true },
+        { path: "/lib/b.mp4", resolution: "1080p", fileSize: 900, autoSelected: false },
+      ],
+      ...overrides,
+    };
+  }
+
+  it("shows the group count heading", () => {
+    render(
+      <DuplicateResolutionModal
+        duplicateGroups={[makeGroup(), makeGroup({ key: "group-2" })]}
+        duplicateSelections={{}}
+        onSelectFile={() => {}} onResolveGroup={() => {}}
+        onResolveAll={() => {}} onSkipAll={() => {}}
+      />
+    );
+    expect(screen.getByText(/2 groups need your decision/i)).toBeInTheDocument();
+  });
+
+  it("shows singular 'group' for a single duplicate", () => {
+    render(
+      <DuplicateResolutionModal
+        duplicateGroups={[makeGroup()]}
+        duplicateSelections={{}}
+        onSelectFile={() => {}} onResolveGroup={() => {}}
+        onResolveAll={() => {}} onSkipAll={() => {}}
+      />
+    );
+    expect(screen.getByText(/1 group need/i)).toBeInTheDocument();
+  });
+
+  it("renders the movie title", () => {
+    render(
+      <DuplicateResolutionModal
+        duplicateGroups={[makeGroup()]}
+        duplicateSelections={{}}
+        onSelectFile={() => {}} onResolveGroup={() => {}}
+        onResolveAll={() => {}} onSkipAll={() => {}}
+      />
+    );
+    expect(screen.getByText("Duplicate Movie")).toBeInTheDocument();
+  });
+
+  it("renders file paths for each duplicate", () => {
+    render(
+      <DuplicateResolutionModal
+        duplicateGroups={[makeGroup()]}
+        duplicateSelections={{}}
+        onSelectFile={() => {}} onResolveGroup={() => {}}
+        onResolveAll={() => {}} onSkipAll={() => {}}
+      />
+    );
+    expect(screen.getByText("/lib/a.mp4")).toBeInTheDocument();
+    expect(screen.getByText("/lib/b.mp4")).toBeInTheDocument();
+  });
+
+  it("renders Skip all button", () => {
+    render(
+      <DuplicateResolutionModal
+        duplicateGroups={[makeGroup()]}
+        duplicateSelections={{}}
+        onSelectFile={() => {}} onResolveGroup={() => {}}
+        onResolveAll={() => {}} onSkipAll={() => {}}
+      />
+    );
+    expect(screen.getByRole("button", { name: /skip all/i })).toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// MovieTile
+// ---------------------------------------------------------------------------
+describe("MovieTile", () => {
+  it("renders the movie title", () => {
+    render(
+      <MovieTile
+        movie={makeMovie({ title: "Great Film" })}
+        isActive={false}
+        isSelected={false}
+        onClick={() => {}}
+        onContextMenu={() => {}}
+      />
+    );
+    expect(screen.getByText("Great Film")).toBeInTheDocument();
+  });
+
+  it("shows resolution in the tile", () => {
+    render(
+      <MovieTile
+        movie={makeMovie({ resolution: "4K" })}
+        isActive={false}
+        isSelected={false}
+        onClick={() => {}}
+        onContextMenu={() => {}}
+      />
+    );
+    expect(screen.getByText(/4K/)).toBeInTheDocument();
+  });
+
+  it("applies selected styling class", () => {
+    const { container } = render(
+      <MovieTile
+        movie={makeMovie()}
+        isActive={false}
+        isSelected={true}
+        onClick={() => {}}
+        onContextMenu={() => {}}
+      />
+    );
+    expect((container.firstChild as HTMLElement).className).toContain("selected");
+  });
+
+  it("does not apply selected class when not selected", () => {
+    const { container } = render(
+      <MovieTile
+        movie={makeMovie()}
+        isActive={false}
+        isSelected={false}
+        onClick={() => {}}
+        onContextMenu={() => {}}
+      />
+    );
+    expect((container.firstChild as HTMLElement).className).not.toContain("selected");
+  });
+
+  it("applies active class when isActive is true", () => {
+    const { container } = render(
+      <MovieTile
+        movie={makeMovie()}
+        isActive={true}
+        onClick={() => {}}
+        onContextMenu={() => {}}
+      />
+    );
+    expect((container.firstChild as HTMLElement).className).toContain("active");
+  });
+})

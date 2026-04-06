@@ -21,8 +21,11 @@ import {
   DEFAULT_ORGANIZATION_SETTINGS,
   ORGANIZATION_TEMPLATE_TOKENS,
 } from "../../shared/organizationTemplates";
-import { SamplePosterCard } from "./components/SamplePosterCard";
+import { ActressesPage } from "./components/ActressesPage";
 import { ContextMenu } from "./components/ContextMenu";
+import { HomePage } from "./components/HomePage";
+import { LibraryPage } from "./components/LibraryPage";
+import { SearchPage } from "./components/SearchPage";
 import { DuplicateResolutionModal } from "./components/DuplicateResolutionModal";
 import { MovieTile } from "./components/MovieTile";
 import { PinPromptDialog } from "./components/PinPromptDialog";
@@ -51,15 +54,6 @@ const pages: { id: AppPage; label: string }[] = [
   { id: "player", label: "▶ Player" },
   { id: "settings", label: "Settings" }
 ];
-
-const popularSamples = [
-  { title: "Spider-Man", year: "2018", accent: "linear-gradient(180deg, #f44336, #102c61)" },
-  { title: "Iron Man", year: "2008", accent: "linear-gradient(180deg, #ff8a00, #661d00)" },
-  { title: "Batman", year: "2022", accent: "linear-gradient(180deg, #1a1d24, #48546a)" },
-  { title: "Avengers", year: "2019", accent: "linear-gradient(180deg, #4f46e5, #090b24)" },
-  { title: "Avatar", year: "2022", accent: "linear-gradient(180deg, #00bcd4, #0a2147)" },
-  { title: "Interstellar", year: "2014", accent: "linear-gradient(180deg, #263238, #090c1a)" }
-] as const;
 
 const activeScanStages = new Set(["preparing", "discovering", "processing"]);
 
@@ -841,6 +835,17 @@ export function App() {
     return result ?? undefined;
   }
 
+  async function handleRefreshActressPhotos(): Promise<void> {
+    if (!desktopApi) return;
+    setIsRefreshingActressPhotos(true);
+    try {
+      const photos = await desktopApi.refreshActressPhotos();
+      setActressPhotos(photos);
+    } finally {
+      setIsRefreshingActressPhotos(false);
+    }
+  }
+
   async function handleRefreshSelectedPosters(movieIds?: string[]): Promise<void> {
     if (!desktopApi) {
       setStatusMessage("Desktop bridge unavailable. Restart MLA+ and try again.");
@@ -1250,412 +1255,65 @@ export function App() {
         )}
 
         {activePage === "home" && (
-          <section className="page">
-            <div className="hero-card">
-              <div>
-                <p className="eyebrow">Pipeline</p>
-                <h3>Scan, classify, organize, then act from one desktop shell.</h3>
-                <p>
-                  The renderer talks to Electron through IPC, while the main process
-                  owns file access, database writes, and future FFmpeg jobs.
-                </p>
-              </div>
-              <div className="hero-metrics">
-                <div className="metric">
-                  <strong>{movies.length}</strong>
-                  <span>Visible titles</span>
-                </div>
-                <div className="metric">
-                  <strong>{appState.roots.normal.length}</strong>
-                  <span>Normal roots</span>
-                </div>
-                <div className="metric">
-                  <strong>{appState.gentleUnlocked ? appState.roots.gentle.length : 0}</strong>
-                  <span>Gentle roots</span>
-                </div>
-              </div>
-            </div>
-
-            <section className="row-block">
-              <div className="row-header">
-                <h3>Popular picks</h3>
-                <span>Built-in sample posters</span>
-              </div>
-              <div className="poster-row">
-                {popularSamples.map((sample) => (
-                  <SamplePosterCard key={sample.title} sample={sample} />
-                ))}
-              </div>
-            </section>
-
-            <section className="panel">
-              <p className="eyebrow">Dashboard</p>
-              <h3>Imported media stays in Library</h3>
-              <p className="subtle">
-                Home now shows only featured content and app status. Your imported titles
-                are available in the Library page and Search page, not on the dashboard.
-              </p>
-            </section>
-          </section>
+          <HomePage movies={movies} appState={appState} />
         )}
 
         {activePage === "library" && (
-          <section className="page">
-            <div className="panel">
-              <div className="panel-header">
-                <div>
-                  <p className="eyebrow">Library management</p>
-                  <h3>
-                    Batch-safe local file control
-                    {movieTotalCount > 0 && (
-                      <span className="movie-count-badge"> — {movieTotalCount.toLocaleString()} movies</span>
-                    )}
-                  </h3>
-                </div>
-                <div className="inline-actions">
-                  <div className="columns-control">
-                    <span>Sort</span>
-                    <select
-                      className="filter-select"
-                      value={sortMode}
-                      onChange={(e) => setSortMode(e.target.value as typeof sortMode)}
-                    >
-                      <option value="actress">1. Actress A–Z</option>
-                      <option value="import-date">2. Import Date</option>
-                      <option value="dvd-id">3. DVD ID</option>
-                      <option value="actress-age">4. Actress Age</option>
-                      <option value="recent-add">5. Recent Add</option>
-                      <option value="oldest">6. Oldest</option>
-                      <option value="newest">7. Newest</option>
-                    </select>
-                  </div>
-                  <div className="zoom-control">
-                    <button
-                      className="zoom-btn"
-                      disabled={gridColumns <= 3}
-                      onClick={() => changeGridColumns(gridColumns - 1)}
-                      title="Zoom in"
-                      type="button"
-                    >
-                      +
-                    </button>
-                    <span className="zoom-pct">{Math.round(300 / gridColumns)}%</span>
-                    <button
-                      className="zoom-btn"
-                      disabled={gridColumns >= 8}
-                      onClick={() => changeGridColumns(gridColumns + 1)}
-                      title="Zoom out"
-                      type="button"
-                    >
-                      −
-                    </button>
-                  </div>
-                  <button
-                    className="secondary-button"
-                    disabled={isScanning}
-                    onClick={() => openScanOptions("normal")}
-                    type="button"
-                  >
-                    Scan normal media folder
-                  </button>
-                  <button
-                    className="secondary-button"
-                    disabled={isScanning}
-                    onClick={() => openScanOptions("gentle")}
-                    type="button"
-                  >
-                    Scan gentle media folder
-                  </button>
-                  <button
-                    className="ghost-button"
-                    disabled={isScanning}
-                    onClick={selectMissingPosterTitles}
-                    type="button"
-                  >
-                    Select missing posters
-                  </button>
-                  <button
-                    className="ghost-button"
-                    disabled={isScanning || selectedIds.length === 0}
-                    onClick={() => void handleRefreshSelectedPosters()}
-                    type="button"
-                  >
-                    Regenerate selected posters
-                  </button>
-                  <button
-                    className="ghost-button"
-                    onClick={() => void handleBatchMove("normal")}
-                    type="button"
-                  >
-                    Move selected to normal
-                  </button>
-                  <button
-                    className="ghost-button"
-                    onClick={() => void handleBatchMove("gentle")}
-                    type="button"
-                  >
-                    Move selected to gentle
-                  </button>
-                </div>
-              </div>
-
-              <div
-                  className="movie-grid"
-                  onMouseDown={handleGridMouseDown}
-                  ref={gridRef}
-                  style={{ "--cols": gridColumns, marginTop: "1rem" } as React.CSSProperties}
-                >
-                  {sortedMovies.map((movie) => (
-                    <MovieTile
-                      key={movie.id}
-                      movie={movie}
-                      isActive={movie.id === selectedMovieId}
-                      isSelected={selectedIdSet.has(movie.id)}
-                      showCheckbox
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        setContextMenu({ movie, x: e.clientX, y: e.clientY });
-                      }}
-                      onClick={(event) => handleTileClick(movie, event)}
-                      onToggleSelect={() => toggleSelected(movie.id)}
-                    />
-                  ))}
-                </div>
-                {movies.length < movieTotalCount && (
-                  <div className="load-more-bar">
-                    <span className="load-more-count">{movies.length} of {movieTotalCount} movies</span>
-                    <button
-                      className="ghost-button"
-                      onClick={() => void loadMoreMovies()}
-                      type="button"
-                    >
-                      Load {Math.min(PAGE_SIZE, movieTotalCount - movies.length)} more
-                    </button>
-                  </div>
-                )}
-            </div>
-          </section>
+          <LibraryPage
+            movies={movies}
+            sortedMovies={sortedMovies}
+            movieTotalCount={movieTotalCount}
+            sortMode={sortMode}
+            setSortMode={setSortMode}
+            gridColumns={gridColumns}
+            changeGridColumns={changeGridColumns}
+            selectedMovieId={selectedMovieId}
+            selectedIdSet={selectedIdSet}
+            isScanning={isScanning}
+            gridRef={gridRef}
+            handleGridMouseDown={handleGridMouseDown}
+            handleTileClick={handleTileClick}
+            toggleSelected={toggleSelected}
+            setContextMenu={setContextMenu}
+            openScanOptions={openScanOptions}
+            selectMissingPosterTitles={selectMissingPosterTitles}
+            handleRefreshSelectedPosters={handleRefreshSelectedPosters}
+            handleBatchMove={handleBatchMove}
+            loadMoreMovies={loadMoreMovies}
+            PAGE_SIZE={PAGE_SIZE}
+          />
         )}
 
         {activePage === "search" && (
-          <section className="page">
-            <div className="panel">
-              <p className="eyebrow">Search</p>
-              <h3>Real-time local lookup</h3>
-              <p className="subtle">
-                Search is backed by SQLite fields, stored video IDs, and file names, not a remote service.
-              </p>
-              <div className="search-results">
-                {movies.map((movie) => (
-                  <button
-                    className="search-result"
-                    key={movie.id}
-                    onClick={() => {
-                      setSelectedMovieId(movie.id);
-                      setActivePage("library");
-                    }}
-                    type="button"
-                  >
-                    <strong>{movie.title}</strong>
-                    <span>
-                      {movie.videoId ? `${movie.videoId} - ` : ""}
-                      {movie.libraryMode} - {movie.sourcePath}
-                    </span>
-                    {movie.subtitles.length > 0 && (
-                      <span className="subtitle-badge">
-                        💬 {movie.subtitles.length} sub{movie.subtitles.length !== 1 ? "s" : ""}
-                      </span>
-                    )}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </section>
+          <SearchPage
+            movies={movies}
+            setSelectedMovieId={setSelectedMovieId}
+            setActivePage={setActivePage}
+          />
         )}
 
-        {activePage === "actresses" && (() => {
-          const activeActressEntry = selectedActress
-            ? actressDirectory.find((a) => a.name === selectedActress)
-            : null;
-          const actressMovies = activeActressEntry
-            ? (allMoviesPool.length > 0 ? allMoviesPool : movies).filter((m) => activeActressEntry.movieIds.includes(m.id))
-            : [];
-
-          if (selectedActress && activeActressEntry) {
-            return (
-              <section className="page">
-                <div className="panel">
-                  <div className="panel-header">
-                    <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
-                      <button
-                        className="ghost-button"
-                        onClick={() => setSelectedActress(null)}
-                        style={{ fontSize: "1.2rem", padding: "0.25rem 0.6rem" }}
-                        type="button"
-                      >
-                        ← Back
-                      </button>
-                      <div className="actress-avatar" style={{ width: 64, height: 64, flexShrink: 0, position: "relative" }}>
-                        {activeActressEntry.posterUrl ? (
-                          <img
-                            alt={activeActressEntry.name}
-                            className="actress-avatar-img"
-                            src={activeActressEntry.posterUrl}
-                          />
-                        ) : (
-                          <div className="actress-avatar-fallback" style={{ fontSize: "1.4rem" }}>
-                            {activeActressEntry.name.split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase()}
-                          </div>
-                        )}
-                      </div>
-                      <div>
-                        <p className="eyebrow">Actress</p>
-                        <h3 style={{ margin: 0 }}>{activeActressEntry.name}</h3>
-                        <span className="actress-count">{activeActressEntry.count} title{activeActressEntry.count !== 1 ? "s" : ""} in library</span>
-                      </div>
-                    </div>
-                  </div>
-                  <div
-                    className="movie-grid"
-                    style={{ "--cols": 4, marginTop: "1rem" } as React.CSSProperties}
-                  >
-                    {actressMovies.map((movie) => (
-                      <MovieTile
-                        key={movie.id}
-                        movie={movie}
-                        isActive={movie.id === selectedMovieId}
-                        separator="dot"
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          setContextMenu({ movie, x: e.clientX, y: e.clientY });
-                        }}
-                        onClick={() => {
-                          setSelectedMovieId(movie.id);
-                          setActivePage("library");
-                        }}
-                      />
-                    ))}
-                  </div>
-                </div>
-              </section>
-            );
-          }
-
-          return (
-            <section className="page">
-              <div className="panel">
-                <div className="panel-header">
-                  <div>
-                    <p className="eyebrow">Actress profiles</p>
-                    <h3>{actressDirectory.length} actress{actressDirectory.length !== 1 ? "es" : ""} in your library</h3>
-                  </div>
-                  <div className="actress-zoom-bar">
-                    <button
-                      className="actress-zoom-btn"
-                      disabled={actressGridCols >= 9}
-                      onClick={() => changeActressGridCols(actressGridCols + 1)}
-                      title="Zoom out"
-                      type="button"
-                    >−</button>
-                    <span className="actress-zoom-label">{actressGridCols}</span>
-                    <button
-                      className="actress-zoom-btn"
-                      disabled={actressGridCols <= 2}
-                      onClick={() => changeActressGridCols(actressGridCols - 1)}
-                      title="Zoom in"
-                      type="button"
-                    >+</button>
-                  </div>
-                  <button
-                    className="ghost-button"
-                    disabled={isRefreshingActressPhotos}
-                    onClick={async () => {
-                      if (!desktopApi) return;
-                      setIsRefreshingActressPhotos(true);
-                      try {
-                        const photos = await desktopApi.refreshActressPhotos();
-                        setActressPhotos(photos);
-                      } finally {
-                        setIsRefreshingActressPhotos(false);
-                      }
-                    }}
-                    type="button"
-                  >
-                    {isRefreshingActressPhotos ? "Fetching photos…" : "🔄 Refresh photos"}
-                  </button>
-                </div>
-                {/* Mode filter tabs */}
-                <div className="actress-mode-tabs">
-                  {(["all", "normal", "gentle"] as const).map((mode) => (
-                    <button
-                      key={mode}
-                      className={`actress-mode-tab${actressModeFilter === mode ? " active" : ""}`}
-                      onClick={() => { setActressModeFilter(mode); setSelectedActress(null); }}
-                      type="button"
-                    >
-                      {mode === "all" ? "All" : mode === "normal" ? "📂 Normal" : "🔒 Gentle"}
-                      <span className="actress-mode-count">
-                        {mode === "all"
-                          ? allMoviesPool.length || movies.length
-                          : (allMoviesPool.length > 0 ? allMoviesPool : movies).filter((m) => m.libraryMode === mode).length} titles
-                      </span>
-                    </button>
-                  ))}
-                </div>
-                {actressDirectory.length > 0 ? (
-                  <div
-                    className="actress-grid"
-                    style={{ "--actress-cols": actressGridCols } as React.CSSProperties}
-                  >
-                    {actressDirectory.map((actress) => (
-                      <button
-                        className="actress-card"
-                        key={actress.name}
-                        onClick={() => setSelectedActress(actress.name)}
-                        title={`View ${actress.name}'s titles`}
-                        type="button"
-                      >
-                        <div className="actress-photo">
-                          <div className="actress-avatar">
-                            {actress.posterUrl ? (
-                              <img
-                                alt={actress.name}
-                                className="actress-avatar-img"
-                                src={actress.posterUrl}
-                              />
-                            ) : (
-                              <div className="actress-avatar-fallback">
-                                {actress.name
-                                  .split(" ")
-                                  .map((w) => w[0])
-                                  .slice(0, 2)
-                                  .join("")
-                                  .toUpperCase()}
-                              </div>
-                            )}
-                          </div>
-                          <div className="actress-overlay">
-                            <strong className="actress-name">{actress.name}</strong>
-                            <span className="actress-count">
-                              {actress.count} title{actress.count !== 1 ? "s" : ""}
-                              {actress.inferred ? " · 📁" : ""}
-                            </span>
-                          </div>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="subtle">
-                    {allMoviesPool.length === 0 && movies.length === 0
-                      ? "Scan your library first to see actresses here."
-                      : `No actresses found in ${actressModeFilter === "all" ? "your library" : `${actressModeFilter} mode`}.`}
-                  </p>
-                )}
-              </div>
-            </section>
-          );
-        })()}
+        {activePage === "actresses" && (
+          <ActressesPage
+            actressDirectory={actressDirectory}
+            selectedActress={selectedActress}
+            setSelectedActress={setSelectedActress}
+            actressGridCols={actressGridCols}
+            changeActressGridCols={changeActressGridCols}
+            actressModeFilter={actressModeFilter}
+            setActressModeFilter={setActressModeFilter}
+            isRefreshingActressPhotos={isRefreshingActressPhotos}
+            setIsRefreshingActressPhotos={setIsRefreshingActressPhotos}
+            actressPhotos={actressPhotos}
+            setActressPhotos={setActressPhotos}
+            allMoviesPool={allMoviesPool}
+            movies={movies}
+            selectedMovieId={selectedMovieId}
+            setSelectedMovieId={setSelectedMovieId}
+            setActivePage={setActivePage}
+            setContextMenu={setContextMenu}
+            onRefreshActressPhotos={handleRefreshActressPhotos}
+          />
+        )}
 
         {activePage === "player" && (
           <PlayerPage

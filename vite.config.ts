@@ -19,5 +19,11 @@ export default defineConfig({
   build: {
     outDir: path.resolve(__dirname, "dist/renderer"),
     emptyOutDir: false
+  },
+  test: {
+    globals: true,
+    environment: "happy-dom",
+    setupFiles: ["src/__tests__/setup.ts"],
+    include: ["src/__tests__/**/*.{test,spec}.{ts,tsx}"]
   }
 });

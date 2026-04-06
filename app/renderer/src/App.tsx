@@ -16,20 +16,29 @@ import type {
   OnlineSubtitleResult,
   OrganizationSettings,
   PlayerSettings,
-  PosterBackfillSummary,
   ScanAutomationOptions,
   ScanProgress,
-  ScanRejectedFile,
   ScanSummary,
   SubtitleScanResult
 } from "../../shared/contracts";
 import {
   DEFAULT_ORGANIZATION_SETTINGS,
   ORGANIZATION_TEMPLATE_TOKENS,
-  renderOrganizationFileTemplate,
-  renderOrganizationPathTemplate,
-  resolveOrganizationTemplateValues
 } from "../../shared/organizationTemplates";
+import { PosterVisual } from "./components/PosterVisual";
+import { SamplePosterCard } from "./components/SamplePosterCard";
+import {
+  buildOrganizationPreview,
+  buildPosterBackfillMessage,
+  buildPosterRefreshMessage,
+  buildScanStatusMessage,
+  formatTime,
+  getProgressPercent,
+  getRejectedStatusLabel,
+  getScanStageLabel,
+  inferActressFromPath,
+  srtToVtt,
+} from "./utils";
 
 const pages: { id: AppPage; label: string }[] = [
   { id: "home", label: "Home" },
@@ -567,39 +576,7 @@ export function App() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [playerShowConfig]);
 
-  function inferActressFromPath(sourcePath: string): string | null {
-    const parts = sourcePath.replace(/\\/g, "/").split("/").filter(Boolean);
-    if (parts.length < 2) return null;
-    const parent = parts[parts.length - 2];
-    // Skip generic/drive root names
-    const generic = new Set([
-      "movies", "videos", "media", "library", "normal", "gentle",
-      "downloads", "desktop", "users", "documents", "c:", "d:", "e:", "f:"
-    ]);
-    if (generic.has(parent.toLowerCase())) return null;
-    // Skip if it looks like a drive letter or very short segment
-    if (parent.length <= 2) return null;
-    return parent;
-  }
-
-  function srtToVtt(srt: string): string {
-    return "WEBVTT\n\n" + srt
-      .replace(/\r\n/g, "\n")
-      .replace(/^\d+\n/gm, "")
-      .replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, "$1.$2")
-      .trim();
-  }
-
-  function formatTime(seconds: number): string {
-    const h = Math.floor(seconds / 3600);
-    const m = Math.floor((seconds % 3600) / 60);
-    const s = Math.floor(seconds % 60);
-    return h > 0
-      ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
-      : `${m}:${String(s).padStart(2, "0")}`;
-  }
-
-  const actressDirectory = (() => {
+  const actressDirectory= (() => {
     const pool = allMoviesPool.length > 0 ? allMoviesPool : movies;
     const filtered = actressModeFilter === "all"
       ? pool
@@ -3237,223 +3214,4 @@ export function App() {
       )}
     </div>
   );
-}
-
-function SamplePosterCard(props: {
-  sample: (typeof popularSamples)[number];
-  small?: boolean;
-}) {
-  const { sample, small = false } = props;
-  const className = small ? "sample-poster small" : "sample-poster";
-
-  return (
-    <div className={className} style={{ background: sample.accent }}>
-      <div className="sample-poster-shade" />
-      <div className="sample-poster-content">
-        <span>Featured</span>
-        <strong>{sample.title}</strong>
-        <small>{sample.year}</small>
-      </div>
-    </div>
-  );
-}
-
-function PosterVisual(props: {
-  movie: MovieRecord;
-  compact?: boolean;
-  detail?: boolean;
-}) {
-  const { movie, compact = false, detail = false } = props;
-  const className = detail
-    ? "poster-visual detail"
-    : compact
-      ? "poster-visual compact"
-      : "poster-visual";
-
-  return (
-    <div className={className}>
-      {movie.posterUrl ? (
-        <img alt={movie.title} className="poster-image" loading="lazy" src={movie.posterUrl} />
-      ) : (
-        <div
-          className="poster-fallback"
-          style={{ background: getPosterFallbackBackground(movie.title) }}
-        >
-          <div className="poster-fallback-content">
-            <span>{movie.libraryMode}</span>
-            <strong>{movie.title}</strong>
-            <small>
-              {movie.year ?? "Unknown year"} · {movie.resolution}
-            </small>
-          </div>
-        </div>
-      )}
-      <div className="poster-shade" />
-    </div>
-  );
-}
-
-function getProgressPercent(progress: ScanProgress | null): number {
-  if (!progress) {
-    return 0;
-  }
-
-  if (progress.totalFiles === 0) {
-    return progress.stage === "completed" ? 100 : progress.stage === "cancelled" ? 0 : 5;
-  }
-
-  return Math.min(100, Math.round((progress.processedFiles / progress.totalFiles) * 100));
-}
-
-function buildScanStatusMessage(summary: ScanSummary): string {
-  if (summary.cancelled) {
-    return "Folder selection was cancelled.";
-  }
-
-  if (summary.discovered === 0) {
-    const errorSuffix =
-      summary.errors.length > 0 ? ` First issue: ${summary.errors[0]}` : "";
-    return `Scan finished, but no video files were found in the selected folder.${errorSuffix}`;
-  }
-
-  const scannedFolders = [
-    ...summary.scannedRoots.normal,
-    ...summary.scannedRoots.gentle
-  ].length;
-  const blockedSuffix =
-    summary.invalidFiles.length > 0
-      ? ` ${summary.invalidFiles.length} incomplete or corrupt file${summary.invalidFiles.length === 1 ? "" : "s"} were not imported.`
-      : "";
-  const additionalIssues = Math.max(
-    summary.errors.length - summary.invalidFiles.length,
-    0
-  );
-  const issueSuffix =
-    additionalIssues > 0
-      ? ` ${additionalIssues} additional issue${additionalIssues === 1 ? "" : "s"} were logged.`
-      : "";
-
-  return `Scan complete. ${summary.imported} entries synced across ${summary.discovered} discovered file${summary.discovered === 1 ? "" : "s"} from ${scannedFolders} folder${scannedFolders === 1 ? "" : "s"}.${blockedSuffix}${issueSuffix}`;
-}
-
-function getRejectedStatusLabel(status: ScanRejectedFile["status"]): string {
-  switch (status) {
-    case "incomplete":
-      return "Unfinished";
-    case "corrupt":
-      return "Corrupt";
-    default:
-      return "Invalid";
-  }
-}
-
-function buildPosterBackfillMessage(summary: PosterBackfillSummary): string {
-  if (summary.requested === 0) {
-    return "Every movie in the library already has a poster.";
-  }
-
-  const errorSuffix =
-    summary.errors.length > 0
-      ? ` ${summary.errors.length} file${summary.errors.length === 1 ? "" : "s"} still could not be turned into posters.`
-      : "";
-
-  return `Poster backfill finished. ${summary.updated} poster${summary.updated === 1 ? "" : "s"} added, ${summary.skipped} skipped.${errorSuffix}`;
-}
-
-function buildPosterRefreshMessage(summary: PosterBackfillSummary): string {
-  if (summary.requested === 0) {
-    return "No posters were selected for regeneration.";
-  }
-
-  const errorSuffix =
-    summary.errors.length > 0
-      ? ` ${summary.errors.length} title${summary.errors.length === 1 ? "" : "s"} still could not be refreshed.`
-      : "";
-
-  return `Poster regeneration finished. ${summary.updated} poster${summary.updated === 1 ? "" : "s"} refreshed, ${summary.skipped} skipped.${errorSuffix}`;
-}
-
-function buildOrganizationPreview(
-  settings: OrganizationSettings,
-  movie: MovieRecord | null
-): {
-  normalPath: string;
-  gentlePath: string;
-  fileName: string;
-} {
-  const values = resolveOrganizationTemplateValues({
-    title: movie?.title ?? "Sample Title",
-    year: movie?.year ?? 2024,
-    videoId: movie?.videoId ?? "FSDSS-799",
-    actresses: movie?.actresses.length ? movie.actresses : ["Chiharu Mitsuha"],
-    studio: movie?.videoId?.split("-")[0] ?? "FSDSS"
-  });
-  const fallbackMovieName = values.dvdId || values.title;
-
-  return {
-    normalPath: renderOrganizationPathTemplate(
-      settings.normalPathTemplate,
-      values,
-      [fallbackMovieName]
-    ).join("/"),
-    gentlePath: renderOrganizationPathTemplate(
-      settings.gentlePathTemplate,
-      values,
-      [values.studio, values.actress, fallbackMovieName]
-    ).join("/"),
-    fileName: renderOrganizationFileTemplate(
-      settings.fileNameTemplate,
-      values,
-      fallbackMovieName
-    )
-  };
-}
-
-function getPosterSourceLabel(source: MovieRecord["posterSource"]): string {
-  switch (source) {
-    case "local":
-      return "Local video frame";
-    case "web":
-      return "Web metadata";
-    default:
-      return "No poster yet";
-  }
-}
-
-function getPosterFallbackBackground(title: string): string {
-  const palette = [
-    ["#ff7a3d", "#3b1d11"],
-    ["#00bcd4", "#10203a"],
-    ["#8bc34a", "#1c2615"],
-    ["#f44336", "#2b1120"],
-    ["#ffb300", "#31240b"],
-    ["#6cc6bb", "#15262b"]
-  ];
-  const hash = Array.from(title).reduce((total, character) => total + character.charCodeAt(0), 0);
-  const [startColor, endColor] = palette[hash % palette.length];
-
-  return `linear-gradient(180deg, ${startColor}, ${endColor})`;
-}
-
-function getScanStageLabel(progress: ScanProgress | null): string {
-  if (!progress) {
-    return "Idle";
-  }
-
-  switch (progress.stage) {
-    case "preparing":
-      return "Preparing";
-    case "discovering":
-      return "Discovering";
-    case "processing":
-      return "Processing";
-    case "completed":
-      return "Completed";
-    case "cancelled":
-      return "Cancelled";
-    case "error":
-      return "Error";
-    default:
-      return "Idle";
-  }
 }

@@ -14,6 +14,9 @@
     "build:renderer": "vite build",
     "poster:backfill": "npm run build:main && electron scripts/backfill-posters.cjs",
     "dist": "npm run build && electron-builder",
+    "test": "vitest run",
+    "test:ui": "vitest --ui",
+    "test:watch": "vitest",
     "postinstall": "electron-builder install-app-deps"
   },
   "dependencies": {
@@ -24,17 +27,24 @@
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@testing-library/jest-dom": "^6.9.1",
+    "@testing-library/react": "^16.3.2",
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.13.10",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
+    "@types/testing-library__jest-dom": "^5.14.9",
     "@vitejs/plugin-react": "^4.4.1",
+    "@vitest/ui": "^4.1.2",
     "concurrently": "^9.1.2",
     "cross-env": "^7.0.3",
     "electron": "^35.0.2",
     "electron-builder": "^25.1.8",
+    "happy-dom": "^20.8.9",
+    "jsdom": "^29.0.1",
     "typescript": "^5.8.2",
     "vite": "^6.2.2",
+    "vitest": "^4.1.2",
     "wait-on": "^8.0.2"
   },
   "build": {

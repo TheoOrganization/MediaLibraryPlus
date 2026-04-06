@@ -23,9 +23,13 @@ import {
 } from "../../shared/organizationTemplates";
 import { SamplePosterCard } from "./components/SamplePosterCard";
 import { ContextMenu } from "./components/ContextMenu";
+import { DuplicateResolutionModal } from "./components/DuplicateResolutionModal";
 import { MovieTile } from "./components/MovieTile";
 import { PinPromptDialog } from "./components/PinPromptDialog";
+import { PlayerPage } from "./components/PlayerPage";
 import { ScanOptionsDialog } from "./components/ScanOptionsDialog";
+import { ScanToast } from "./components/ScanToast";
+import { SettingsPage } from "./components/SettingsPage";
 import { usePlayer } from "./hooks/usePlayer";
 import { useSettings } from "./hooks/useSettings";
 import {
@@ -33,7 +37,6 @@ import {
   buildPosterBackfillMessage,
   buildPosterRefreshMessage,
   buildScanStatusMessage,
-  formatTime,
   getProgressPercent,
   getRejectedStatusLabel,
   getScanStageLabel,
@@ -795,6 +798,47 @@ export function App() {
         error instanceof Error ? error.message : "Poster backfill failed unexpectedly."
       );
     }
+  }
+
+  async function handleAddSubtitleDir(): Promise<void> {
+    if (!desktopApi) return;
+    const next = await desktopApi.addSubtitleDir();
+    setAppState(next);
+  }
+
+  async function handleRemoveSubtitleDir(dir: string): Promise<void> {
+    if (!desktopApi) return;
+    const next = await desktopApi.removeSubtitleDir(dir);
+    setAppState(next);
+  }
+
+  async function handleRunSubtitleScan(): Promise<void> {
+    if (!desktopApi) return;
+    setSubtitleScanRunning(true);
+    setSubtitleScanResult(null);
+    try {
+      const result = await desktopApi.scanSubtitleDirs();
+      setSubtitleScanResult(result);
+      if (result.matched > 0) {
+        await refreshMovies(deferredSearch);
+        try {
+          const allMovies = await desktopApi.listAllMovies();
+          setAllMoviesPool(allMovies);
+        } catch { /* not critical */ }
+      }
+    } catch { /* ignore */ }
+    setSubtitleScanRunning(false);
+  }
+
+  async function handleSavePlayerSettings(): Promise<void> {
+    if (!desktopApi) return;
+    await desktopApi.playerSaveSettings(playerSettings);
+  }
+
+  async function handlePickLibraryFolder(): Promise<string | undefined> {
+    if (!desktopApi) return undefined;
+    const result = await desktopApi.pickLibraryFolder();
+    return result ?? undefined;
   }
 
   async function handleRefreshSelectedPosters(movieIds?: string[]): Promise<void> {
@@ -1613,886 +1657,84 @@ export function App() {
           );
         })()}
 
-        {activePage === "player" && (() => {
-          const playerMovie = movies.find((m) => m.id === playerMovieId) ?? null;
-          const allPlayerMovies = allMoviesPool.length > 0 ? allMoviesPool : movies;
-          return (
-            <section className="page player-page" ref={playerContainerRef}>
-              {/* Top bar: now-playing title + actions */}
-              <div className="player-topbar">
-                <div className="player-now-playing">
-                  {playerMovie?.posterUrl && (
-                    <img src={playerMovie.posterUrl} alt="" className="player-pick-thumb" />
-                  )}
-                  <span className="player-pick-title">
-                    {playerMovie ? playerMovie.title : "No movie selected"}
-                  </span>
-                </div>
-                <div className="player-topbar-actions">
-                  <button
-                    className={`ghost-button${playerShowSubPanel ? " active" : ""}`}
-                    onClick={() => setPlayerShowSubPanel((v) => !v)}
-                    title="Subtitles"
-                    type="button"
-                  >
-                    CC {playerSubSearching ? "…" : playerSubtitles.length > 0 ? `(${playerSubtitles.length})` : ""}
-                  </button>
-                  {/* Compact movie picker next to CC */}
-                  <div className="player-movie-selector">
-                    <button
-                      className={`ghost-button${playerShowMovieList ? " active" : ""}`}
-                      onClick={() => setPlayerShowMovieList((v) => !v)}
-                      type="button"
-                      title="Pick movie"
-                    >
-                      ≡ Movies
-                    </button>
-                    {playerShowMovieList && (
-                      <div className="player-movie-dropdown">
-                        {/* Large poster preview on hover */}
-                        {playerHoveredMovieId && (() => {
-                          const hm = allPlayerMovies.find((x) => x.id === playerHoveredMovieId);
-                          return hm?.posterUrl ? (
-                            <div className="player-poster-preview">
-                              <img src={hm.posterUrl} alt={hm.title} />
-                            </div>
-                          ) : null;
-                        })()}
-                        {allPlayerMovies.length === 0 ? (
-                          <p className="subtle" style={{ padding: "1rem" }}>No movies in library</p>
-                        ) : allPlayerMovies.map((m) => (
-                          <button
-                            key={m.id}
-                            className={`player-movie-item${m.id === playerMovieId ? " active" : ""}`}
-                            onClick={() => { void loadMovieIntoPlayer(m); setPlayerShowMovieList(false); setPlayerHoveredMovieId(null); }}
-                            onMouseEnter={() => setPlayerHoveredMovieId(m.id)}
-                            onMouseLeave={() => setPlayerHoveredMovieId(null)}
-                            type="button"
-                          >
-                            <div className="player-dropdown-info">
-                              <strong>{m.title}</strong>
-                              <small>{m.videoId ?? m.libraryMode} · {m.year ?? "?"}</small>
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div className="player-body">
-                {/* Video */}
-                <div className="player-video-wrap" onClick={() => {
-                  if (!videoRef.current) return;
-                  if (playerPlaying) { videoRef.current.pause(); setPlayerPlaying(false); }
-                  else { void videoRef.current.play(); setPlayerPlaying(true); }
-                }}>
-                  {playerFileUrl ? (
-                    <video
-                      ref={videoRef}
-                      className="player-video"
-                      src={playerFileUrl}
-                      muted={playerMuted}
-                      onPlay={() => setPlayerPlaying(true)}
-                      onPause={() => setPlayerPlaying(false)}
-                      onTimeUpdate={() => setPlayerCurrentTime(videoRef.current?.currentTime ?? 0)}
-                      onDurationChange={() => setPlayerDuration(videoRef.current?.duration ?? 0)}
-                      onLoadedMetadata={() => {
-                        if (!videoRef.current) return;
-                        void videoRef.current.play().catch(() => {});
-                      }}
-                      onEnded={() => {
-                        setPlayerPlaying(false);
-                        if (playerSettings.autoPlayNext) {
-                          navigatePlaylist(1);
-                        }
-                      }}
-                      style={{ "--sub-size": `${playerSettings.subtitleFontSize}px`, "--sub-color": playerSettings.subtitleColor } as React.CSSProperties}
-                    >
-                      {playerSubTrackUrl && (
-                        <track
-                          key={playerSubTrackUrl}
-                          kind="subtitles"
-                          src={playerSubTrackUrl}
-                          srcLang={playerSubTrackLang}
-                          label="Subtitle"
-                          default
-                        />
-                      )}
-                    </video>
-                  ) : (
-                    <div className="player-empty">
-                      <p>▶ Select a movie to start playing</p>
-                    </div>
-                  )}
-                </div>
-
-                {/* Controls */}
-                <div className="player-controls" onClick={(e) => e.stopPropagation()}>
-                  {/* Config popover — ref container for click-outside close */}
-                  {playerShowConfig && (
-                    <div className="player-config-panel">
-                      <div className="player-config-section">
-                        <label>Speed</label>
-                        <div className="player-speed-grid">
-                          {[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3].map((s) => (
-                            <button
-                              key={s}
-                              className={`player-speed-item${playerRate === s ? " active" : ""}`}
-                              onClick={() => { setPlayerRate(s); if (videoRef.current) videoRef.current.playbackRate = s; }}
-                              type="button"
-                            >{s}×</button>
-                          ))}
-                        </div>
-                      </div>
-                      <div className="player-config-section">
-                        <label>Subtitle size: {playerSettings.subtitleFontSize}px</label>
-                        <input type="range" min={12} max={48}
-                          value={playerSettings.subtitleFontSize}
-                          onChange={(e) => setPlayerSettings((s) => ({ ...s, subtitleFontSize: Number(e.target.value) }))}
-                        />
-                      </div>
-                      <div className="player-config-section">
-                        <label>Subtitle color</label>
-                        <input type="color" value={playerSettings.subtitleColor}
-                          onChange={(e) => setPlayerSettings((s) => ({ ...s, subtitleColor: e.target.value }))}
-                        />
-                      </div>
-                      <div className="player-config-section player-config-row">
-                        <label>Auto-play next</label>
-                        <input type="checkbox" checked={playerSettings.autoPlayNext}
-                          onChange={(e) => setPlayerSettings((s) => ({ ...s, autoPlayNext: e.target.checked }))}
-                        />
-                      </div>
-                      <div className="player-config-section player-config-row">
-                        <label>Remember position</label>
-                        <input type="checkbox" checked={playerSettings.rememberPosition}
-                          onChange={(e) => setPlayerSettings((s) => ({ ...s, rememberPosition: e.target.checked }))}
-                        />
-                      </div>
-                      <div className="player-config-section">
-                        <button className="player-btn" type="button" style={{ width: "100%" }}
-                          onClick={async () => {
-                            if (desktopApi) {
-                              await desktopApi.playerSaveSettings(playerSettings);
-                              setPlayerVolume(playerSettings.defaultVolume);
-                              setPlayerShowConfig(false);
-                            }
-                          }}>
-                          Save settings
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                  {/* Seek bar */}
-                  <input
-                    className="player-seek"
-                    type="range"
-                    min={0}
-                    max={playerDuration || 100}
-                    value={playerCurrentTime}
-                    onChange={(e) => {
-                      const t = Number(e.target.value);
-                      if (videoRef.current) videoRef.current.currentTime = t;
-                      setPlayerCurrentTime(t);
-                    }}
-                    style={{ "--pct": `${(playerCurrentTime / (playerDuration || 1)) * 100}%` } as React.CSSProperties}
-                  />
-                  <div className="player-controls-row">
-                    <div className="player-controls-left">
-                      <button className="player-btn" title="Previous (P)" type="button" onClick={() => {
-                        const idx = allPlayerMovies.findIndex((m) => m.id === playerMovieId);
-                        if (idx > 0) void loadMovieIntoPlayer(allPlayerMovies[idx - 1]);
-                      }}>⏮</button>
-                      <button className="player-btn" title="Seek -10s (←)" type="button" onClick={() => {
-                        if (!videoRef.current) return;
-                        videoRef.current.currentTime = Math.max(0, videoRef.current.currentTime - 10);
-                        setPlayerCurrentTime(videoRef.current.currentTime);
-                      }}>⏪</button>
-                      <button className="player-btn player-btn-main" type="button" title="Play / Pause (Space)" onClick={() => {
-                        if (!videoRef.current) return;
-                        if (playerPlaying) { videoRef.current.pause(); }
-                        else { void videoRef.current.play(); }
-                      }}>
-                        {playerPlaying ? "⏸" : "▶"}
-                      </button>
-                      <button className="player-btn" title="Seek +10s (→)" type="button" onClick={() => {
-                        if (!videoRef.current) return;
-                        videoRef.current.currentTime = Math.min(videoRef.current.duration || 0, videoRef.current.currentTime + 10);
-                        setPlayerCurrentTime(videoRef.current.currentTime);
-                      }}>⏩</button>
-                      <button className="player-btn" title="Next (N)" type="button" onClick={() => {
-                        const idx = allPlayerMovies.findIndex((m) => m.id === playerMovieId);
-                        if (idx < allPlayerMovies.length - 1) void loadMovieIntoPlayer(allPlayerMovies[idx + 1]);
-                      }}>⏭</button>
-                      <span className="player-time">{formatTime(playerCurrentTime)} / {formatTime(playerDuration)}</span>
-                    </div>
-                    <div className="player-controls-right">
-                      <button className="player-btn" title="Mute (M)" onClick={() => {
-                        const next = !playerMuted;
-                        setPlayerMuted(next);
-                        if (videoRef.current) videoRef.current.muted = next;
-                      }} type="button">
-                        {playerMuted || playerVolume === 0 ? "🔇" : playerVolume > 0.5 ? "🔊" : "🔉"}
-                      </button>
-                      <input
-                        className="player-volume"
-                        type="range" min={0} max={1} step={0.05}
-                        value={playerMuted ? 0 : playerVolume}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          setPlayerVolume(v);
-                          setPlayerMuted(v === 0);
-                          if (videoRef.current) { videoRef.current.volume = v; videoRef.current.muted = v === 0; }
-                        }}
-                      />
-                      <button
-                        className="player-btn"
-                        title="Speed — click to cycle  [ slower  ] faster  = normal"
-                        type="button"
-                        onClick={() => {
-                          const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3];
-                          const next = speeds[(speeds.indexOf(playerRate) + 1) % speeds.length];
-                          setPlayerRate(next);
-                        }}
-                      >
-                        {playerRate}×
-                      </button>
-                      <button
-                        className={`player-btn${playerSubTrackUrl ? " active" : ""}`}
-                        onClick={() => { if (playerSubTrackUrl) setPlayerSubTrackUrl(null); else setPlayerShowSubPanel(true); }}
-                        title="Subtitles (CC)"
-                        type="button"
-                      >CC</button>
-                      <button className="player-btn" title="Fullscreen (F)" type="button"
-                        onClick={() => {
-                          if (document.fullscreenElement) void document.exitFullscreen();
-                          else void (playerContainerRef.current ?? videoRef.current)?.requestFullscreen?.();
-                        }}>
-                        {playerIsFullscreen ? "⊡" : "⛶"}
-                      </button>
-                      <div ref={playerConfigRef} style={{ position: "relative", display: "inline-block" }}>
-                        <button
-                          className={`player-btn${playerShowConfig ? " active" : ""}`}
-                          title="Player settings"
-                          type="button"
-                          onClick={() => setPlayerShowConfig((v) => !v)}
-                        >⚙</button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Subtitle panel */}
-                {playerShowSubPanel && (
-                  <div className="player-sub-panel">
-                    <div className="player-sub-header">
-                      <strong>Subtitles</strong>
-                      <button className="ghost-button" onClick={() => setPlayerShowSubPanel(false)} type="button">✕</button>
-                    </div>
-
-                    {/* Active subtitle indicator */}
-                    {playerSubTrackUrl && (
-                      <button className="player-sub-item active" onClick={() => { setPlayerSubTrackUrl(null); }} type="button">
-                        ✓ Subtitle active — click to remove
-                      </button>
-                    )}
-
-                    {/* Local subtitles */}
-                    {playerMovie?.subtitles.map((sub) => (
-                      <button key={sub.id} className="player-sub-item" type="button"
-                        onClick={async () => {
-                          if (!desktopApi) return;
-                          const content = await desktopApi.playerDownloadSubtitle(`file:///${sub.path.replace(/\\/g, "/")}`);
-                          if (content) { applySubtitle(content, sub.language || "und"); setPlayerShowSubPanel(false); }
-                        }}>
-                        📄 {sub.language || sub.path.split(/[\\/]/).pop()}
-                      </button>
-                    ))}
-
-                    {/* Online — SubtitleCat */}
-                    <div className="player-sub-divider">Online — SubtitleCat</div>
-
-                    {/* Language selector + Search button */}
-                    <div className="player-sub-search-row">
-                      <select
-                        className="player-sub-lang-select"
-                        value={playerSubTargetLang}
-                        onChange={(e) => { setPlayerSubTargetLang(e.target.value); setPlayerSubtitles([]); setPlayerSubHasSearched(false); }}
-                      >
-                        <option value="en">English</option>
-                        <option value="ja">Japanese</option>
-                        <option value="zh">Chinese</option>
-                        <option value="ko">Korean</option>
-                        <option value="fr">French</option>
-                        <option value="es">Spanish</option>
-                        <option value="de">German</option>
-                        <option value="pt">Portuguese</option>
-                        <option value="th">Thai</option>
-                        <option value="vi">Vietnamese</option>
-                        <option value="id">Indonesian</option>
-                        <option value="ar">Arabic</option>
-                        <option value="ru">Russian</option>
-                        <option value="it">Italian</option>
-                        <option value="all">All languages</option>
-                      </select>
-                      <button
-                        className="player-sub-search-btn"
-                        type="button"
-                        disabled={playerSubSearching || !playerMovie?.videoId}
-                        onClick={() => {
-                          if (playerMovie?.videoId) void handleSearchSubtitles(playerMovie.videoId);
-                        }}
-                      >
-                        {playerSubSearching ? "Searching…" : "🔍 Search"}
-                      </button>
-                    </div>
-
-                    {/* No DVD ID */}
-                    {!playerMovie?.videoId && (
-                      <p className="player-sub-hint">No DVD ID detected for this movie.</p>
-                    )}
-
-                    {/* Searching spinner */}
-                    {playerSubSearching && (
-                      <p className="player-sub-hint">Searching SubtitleCat…</p>
-                    )}
-
-                    {/* No results after search */}
-                    {!playerSubSearching && playerSubtitles.length === 0 && playerMovie?.videoId && (
-                      <p className="player-sub-hint">
-                        {playerSubHasSearched
-                          ? `No results for "${playerMovie.videoId}".`
-                          : "Press Search to find subtitles."}
-                      </p>
-                    )}
-
-                    {/* Results list */}
-                    {playerSubtitles.map((sub) => (
-                      <div key={sub.id} className="player-sub-result">
-                        <div className="player-sub-result-info">
-                          <span className="player-sub-result-title">{sub.title}</span>
-                          <span className="player-sub-result-lang">{sub.language}</span>
-                          {sub.downloads > 0 && (
-                            <span className="player-sub-result-downloads">⬇ {sub.downloads}</span>
-                          )}
-                        </div>
-                        <button
-                          className="player-sub-download-btn"
-                          type="button"
-                          disabled={playerSubDownloadingId === sub.id}
-                          onClick={() => void handleDownloadSubtitle(sub)}
-                        >
-                          {playerSubDownloadingId === sub.id ? "…" : "⬇ Download"}
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </section>
-          );
-        })()}
+        {activePage === "player" && (
+          <PlayerPage
+            movies={movies}
+            allMoviesPool={allMoviesPool}
+            playerMovieId={playerMovieId}
+            videoRef={videoRef}
+            playerContainerRef={playerContainerRef}
+            playerConfigRef={playerConfigRef}
+            playerFileUrl={playerFileUrl}
+            playerPlaying={playerPlaying}
+            playerMuted={playerMuted}
+            playerVolume={playerVolume}
+            playerRate={playerRate}
+            playerCurrentTime={playerCurrentTime}
+            playerDuration={playerDuration}
+            playerIsFullscreen={playerIsFullscreen}
+            playerSettings={playerSettings}
+            playerShowConfig={playerShowConfig}
+            playerShowMovieList={playerShowMovieList}
+            playerHoveredMovieId={playerHoveredMovieId}
+            playerShowSubPanel={playerShowSubPanel}
+            playerSubTrackUrl={playerSubTrackUrl}
+            playerSubTrackLang={playerSubTrackLang}
+            playerSubTargetLang={playerSubTargetLang}
+            playerSubtitles={playerSubtitles}
+            playerSubSearching={playerSubSearching}
+            playerSubHasSearched={playerSubHasSearched}
+            playerSubDownloadingId={playerSubDownloadingId}
+            setPlayerPlaying={setPlayerPlaying}
+            setPlayerMuted={setPlayerMuted}
+            setPlayerVolume={setPlayerVolume}
+            setPlayerRate={setPlayerRate}
+            setPlayerCurrentTime={setPlayerCurrentTime}
+            setPlayerDuration={setPlayerDuration}
+            setPlayerSettings={setPlayerSettings}
+            setPlayerShowConfig={setPlayerShowConfig}
+            setPlayerShowMovieList={setPlayerShowMovieList}
+            setPlayerHoveredMovieId={setPlayerHoveredMovieId}
+            setPlayerShowSubPanel={setPlayerShowSubPanel}
+            setPlayerSubTrackUrl={setPlayerSubTrackUrl}
+            setPlayerSubTargetLang={setPlayerSubTargetLang}
+            setPlayerSubtitles={setPlayerSubtitles}
+            setPlayerSubHasSearched={setPlayerSubHasSearched}
+            loadMovieIntoPlayer={loadMovieIntoPlayer}
+            navigatePlaylist={navigatePlaylist}
+            applySubtitle={applySubtitle}
+            handleSearchSubtitles={handleSearchSubtitles}
+            handleDownloadSubtitle={handleDownloadSubtitle}
+            playerSaveSettings={async (s) => { await desktopApi?.playerSaveSettings(s); }}
+            playerDownloadSubtitleFile={async (url) => desktopApi?.playerDownloadSubtitle(url) ?? null}
+          />
+        )}
 
         {activePage === "settings" && (
-          <section className="page">
-            <div className="settings-grid">
-              <div className="panel">
-                <p className="eyebrow">Web posters</p>
-                <h3>Online metadata</h3>
-                <p className="subtle">
-                  The app now generates local poster frames from your video files first,
-                  then tries online poster lookup by detected video ID. Add a TMDB v4
-                  read access token only if you also want title-based fallback for files
-                  that do not have a usable video ID. Existing titles can be backfilled by
-                  running Scan saved folders.
-                </p>
-                <div className="settings-form">
-                  <label className="form-field">
-                    <span>TMDB read access token</span>
-                    <input
-                      className="search-input"
-                      onChange={(event) =>
-                        setMetadataDraft((current) => ({
-                          ...current,
-                          tmdbReadAccessToken: event.target.value
-                        }))
-                      }
-                      placeholder="Paste TMDB token"
-                      type="password"
-                      value={metadataDraft.tmdbReadAccessToken}
-                    />
-                  </label>
-                  <label className="form-field">
-                    <span>Language</span>
-                    <input
-                      className="search-input"
-                      onChange={(event) =>
-                        setMetadataDraft((current) => ({
-                          ...current,
-                          language: event.target.value
-                        }))
-                      }
-                      placeholder="en-US"
-                      type="text"
-                      value={metadataDraft.language}
-                    />
-                  </label>
-                  <label className="form-field">
-                    <span>Region</span>
-                    <input
-                      className="search-input"
-                      onChange={(event) =>
-                        setMetadataDraft((current) => ({
-                          ...current,
-                          region: event.target.value
-                        }))
-                      }
-                      placeholder="US"
-                      type="text"
-                      value={metadataDraft.region}
-                    />
-                  </label>
-                  <label className="toggle-field">
-                    <input
-                      checked={metadataDraft.autoFetchWebPosters}
-                      onChange={(event) =>
-                        setMetadataDraft((current) => ({
-                          ...current,
-                          autoFetchWebPosters: event.target.checked
-                        }))
-                      }
-                      type="checkbox"
-                    />
-                    <span>Auto-fetch web posters after each file import</span>
-                  </label>
-                  <div className="inline-actions">
-                    <button
-                      className="primary-button"
-                      onClick={() => void handleSaveMetadataSettings()}
-                      type="button"
-                    >
-                      Save metadata settings
-                    </button>
-                    <button
-                      className="secondary-button"
-                      onClick={() => void handleBackfillPosters()}
-                      type="button"
-                    >
-                      Backfill missing posters
-                    </button>
-                  </div>
-                </div>
-                <p className="subtle">
-                  TMDB is used only for the optional title-based fallback and is not endorsed
-                  or certified by TMDB. Use TMDB only for content that complies with their
-                  terms and attribution requirements.
-                </p>
-              </div>
-
-              <div className="panel">
-                <p className="eyebrow">Naming setup</p>
-                <h3>Choose your folder and file structure</h3>
-                <p className="subtle">
-                  Use the tokens below to build your own layout. Save once, then
-                  new imports and future library moves will follow it automatically.
-                </p>
-                <div className="settings-form">
-                  <div className="inline-actions">
-                    <button
-                      className="secondary-button"
-                      onClick={() =>
-                        applyOrganizationPreset({
-                          ...DEFAULT_ORGANIZATION_SETTINGS
-                        })
-                      }
-                      type="button"
-                    >
-                      Use default
-                    </button>
-                    <button
-                      className="ghost-button"
-                      onClick={() =>
-                        applyOrganizationPreset({
-                          normalPathTemplate: "{dvdId} {title}",
-                          gentlePathTemplate: "{studio}/{actress}/{dvdId} {title}",
-                          fileNameTemplate: "{dvdId} {title}",
-                          normalLibraryPath: organizationDraft.normalLibraryPath,
-                          gentleLibraryPath: organizationDraft.gentleLibraryPath
-                        })
-                      }
-                      type="button"
-                    >
-                      ID + title preset
-                    </button>
-                  </div>
-
-                  <div className="token-bank">
-                    {ORGANIZATION_TEMPLATE_TOKENS.map((item) => (
-                      <button
-                        className="token-chip"
-                        key={item.token}
-                        onClick={() => insertOrganizationToken(item.token)}
-                        type="button"
-                      >
-                        {item.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <p className="subtle">
-                    Click a token to insert it into the field you last selected.
-                  </p>
-
-                  <label className="form-field">
-                    <span>Normal path template</span>
-                    <input
-                      className="search-input template-input"
-                      onChange={(event) =>
-                        setOrganizationDraft((current) => ({
-                          ...current,
-                          normalPathTemplate: event.target.value
-                        }))
-                      }
-                      onFocus={() => setFocusedOrganizationField("normalPathTemplate")}
-                      placeholder="{title} ({year})"
-                      type="text"
-                      value={organizationDraft.normalPathTemplate}
-                    />
-                  </label>
-
-                  <label className="form-field">
-                    <span>Gentle path template</span>
-                    <input
-                      className="search-input template-input"
-                      onChange={(event) =>
-                        setOrganizationDraft((current) => ({
-                          ...current,
-                          gentlePathTemplate: event.target.value
-                        }))
-                      }
-                      onFocus={() => setFocusedOrganizationField("gentlePathTemplate")}
-                      placeholder="{studio}/{actress}/{dvdId}"
-                      type="text"
-                      value={organizationDraft.gentlePathTemplate}
-                    />
-                  </label>
-
-                  <label className="form-field">
-                    <span>File name template</span>
-                    <input
-                      className="search-input template-input"
-                      onChange={(event) =>
-                        setOrganizationDraft((current) => ({
-                          ...current,
-                          fileNameTemplate: event.target.value
-                        }))
-                      }
-                      onFocus={() => setFocusedOrganizationField("fileNameTemplate")}
-                      placeholder="{dvdId}"
-                      type="text"
-                      value={organizationDraft.fileNameTemplate}
-                    />
-                  </label>
-
-                  <div className="template-preview-card">
-                    <span className="label">Preview with the current selected title</span>
-                    <code>Normal: {organizationPreview.normalPath}</code>
-                    <code>Gentle: {organizationPreview.gentlePath}</code>
-                    <code>Files: {organizationPreview.fileName}.mp4 / {organizationPreview.fileName}.nfo / {organizationPreview.fileName}.srt</code>
-                  </div>
-
-                  <div className="inline-actions">
-                    <button
-                      className="primary-button"
-                      onClick={() => void handleSaveOrganizationSettings()}
-                      type="button"
-                    >
-                      Save naming setup
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div className="panel">
-                <p className="eyebrow">Library storage</p>
-                <h3>Where files are kept</h3>
-                <p className="subtle">
-                  Set a base folder for each library. Files will be moved here when "Move / Rename"
-                  is enabled during scan. Supports internal drives and external drives.
-                  Leave blank to keep files in their original location.
-                </p>
-                <div className="settings-form">
-                  <div className="form-field">
-                    <span>Normal library base path</span>
-                    <div className="path-picker-row">
-                      <input
-                        className="search-input"
-                        onChange={(event) =>
-                          setOrganizationDraft((current) => ({
-                            ...current,
-                            normalLibraryPath: event.target.value
-                          }))
-                        }
-                        placeholder="e.g. D:\Library\Normal or leave blank"
-                        type="text"
-                        value={organizationDraft.normalLibraryPath}
-                      />
-                      <button
-                        className="secondary-button"
-                        onClick={async () => {
-                          const picked = await desktopApi.pickLibraryFolder();
-                          if (picked) {
-                            setOrganizationDraft((current) => ({
-                              ...current,
-                              normalLibraryPath: picked
-                            }));
-                          }
-                        }}
-                        type="button"
-                      >
-                        Browse…
-                      </button>
-                      {organizationDraft.normalLibraryPath && (
-                        <button
-                          className="ghost-button"
-                          onClick={() =>
-                            setOrganizationDraft((current) => ({
-                              ...current,
-                              normalLibraryPath: ""
-                            }))
-                          }
-                          type="button"
-                        >
-                          Clear
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  <div className="form-field">
-                    <span>Gentle library base path</span>
-                    <div className="path-picker-row">
-                      <input
-                        className="search-input"
-                        onChange={(event) =>
-                          setOrganizationDraft((current) => ({
-                            ...current,
-                            gentleLibraryPath: event.target.value
-                          }))
-                        }
-                        placeholder="e.g. E:\Library\Gentle or leave blank"
-                        type="text"
-                        value={organizationDraft.gentleLibraryPath}
-                      />
-                      <button
-                        className="secondary-button"
-                        onClick={async () => {
-                          const picked = await desktopApi.pickLibraryFolder();
-                          if (picked) {
-                            setOrganizationDraft((current) => ({
-                              ...current,
-                              gentleLibraryPath: picked
-                            }));
-                          }
-                        }}
-                        type="button"
-                      >
-                        Browse…
-                      </button>
-                      {organizationDraft.gentleLibraryPath && (
-                        <button
-                          className="ghost-button"
-                          onClick={() =>
-                            setOrganizationDraft((current) => ({
-                              ...current,
-                              gentleLibraryPath: ""
-                            }))
-                          }
-                          type="button"
-                        >
-                          Clear
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  <div className="inline-actions">
-                    <button
-                      className="primary-button"
-                      onClick={() => void handleSaveOrganizationSettings()}
-                      type="button"
-                    >
-                      Save library paths
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div className="panel">
-                <p className="eyebrow">Built-in player</p>
-                <h3>Player settings</h3>
-                <div className="settings-form">
-                  <label>
-                    Default volume ({Math.round(playerSettings.defaultVolume * 100)}%)
-                    <input type="range" min={0} max={1} step={0.05}
-                      value={playerSettings.defaultVolume}
-                      onChange={(e) => setPlayerSettings((s) => ({ ...s, defaultVolume: Number(e.target.value) }))}
-                    />
-                  </label>
-                  <label>
-                    Subtitle font size ({playerSettings.subtitleFontSize}px)
-                    <input type="range" min={12} max={48} step={1}
-                      value={playerSettings.subtitleFontSize}
-                      onChange={(e) => setPlayerSettings((s) => ({ ...s, subtitleFontSize: Number(e.target.value) }))}
-                    />
-                  </label>
-                  <label>
-                    Subtitle colour
-                    <input type="color" value={playerSettings.subtitleColor}
-                      onChange={(e) => setPlayerSettings((s) => ({ ...s, subtitleColor: e.target.value }))}
-                    />
-                  </label>
-                  <label style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
-                    <input type="checkbox" checked={playerSettings.autoPlayNext}
-                      onChange={(e) => setPlayerSettings((s) => ({ ...s, autoPlayNext: e.target.checked }))}
-                    />
-                    Auto-play next movie
-                  </label>
-                  <label style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
-                    <input type="checkbox" checked={playerSettings.rememberPosition}
-                      onChange={(e) => setPlayerSettings((s) => ({ ...s, rememberPosition: e.target.checked }))}
-                    />
-                    Remember playback position
-                  </label>
-                  <div className="inline-actions">
-                    <button className="primary-button" type="button"
-                      onClick={async () => {
-                        if (!desktopApi) return;
-                        await desktopApi.playerSaveSettings(playerSettings);
-                        setPlayerVolume(playerSettings.defaultVolume);
-                      }}>
-                      Save player settings
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div className="panel">
-                <p className="eyebrow">System</p>
-                <h3>App state</h3>
-                <ul className="plain-list">
-                  <li>Platform: {appState.platform}</li>
-                  <li>Version: {appState.version}</li>
-                  <li>Gentle unlocked: {appState.gentleUnlocked ? "Yes" : "No"}</li>
-                  <li>Starter PIN: {appState.starterPinHint}</li>
-                </ul>
-              </div>
-
-              <div className="panel">
-                <p className="eyebrow">Library roots</p>
-                <h3>Normal</h3>
-                <ul className="plain-list">
-                  {appState.roots.normal.length > 0 ? (
-                    appState.roots.normal.map((root) => <li key={root}>{root}</li>)
-                  ) : (
-                    <li>No normal roots configured.</li>
-                  )}
-                </ul>
-                <h3>Gentle</h3>
-                <ul className="plain-list">
-                  {appState.roots.gentle.length > 0 ? (
-                    appState.roots.gentle.map((root) => <li key={root}>{root}</li>)
-                  ) : (
-                    <li>No gentle roots configured.</li>
-                  )}
-                </ul>
-              </div>
-
-              <div className="panel">
-                <p className="eyebrow">Subtitle Directories</p>
-                <p className="subtle" style={{ marginBottom: "0.75rem" }}>
-                  Add folders that contain .srt / .ass / .vtt files. "Subtitle Scan" will match them
-                  to movies in your library by video ID and import them automatically.
-                </p>
-                <ul className="plain-list" style={{ marginBottom: "0.75rem" }}>
-                  {appState.subtitleDirs.length > 0 ? (
-                    appState.subtitleDirs.map((dir) => (
-                      <li key={dir} style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                        <span style={{ flex: 1, wordBreak: "break-all" }}>{dir}</span>
-                        <button
-                          className="ghost-button"
-                          type="button"
-                          onClick={async () => {
-                            if (!desktopApi) return;
-                            const next = await desktopApi.removeSubtitleDir(dir);
-                            setAppState(next);
-                          }}
-                        >✕</button>
-                      </li>
-                    ))
-                  ) : (
-                    <li className="muted-inline">No subtitle directories configured.</li>
-                  )}
-                </ul>
-                <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
-                  <button
-                    className="secondary-button"
-                    type="button"
-                    onClick={async () => {
-                      if (!desktopApi) return;
-                      const next = await desktopApi.addSubtitleDir();
-                      setAppState(next);
-                    }}
-                  >
-                    + Add Directory
-                  </button>
-                  <button
-                    className="primary-button"
-                    type="button"
-                    disabled={subtitleScanRunning || appState.subtitleDirs.length === 0}
-                    onClick={async () => {
-                      if (!desktopApi) return;
-                      setSubtitleScanRunning(true);
-                      setSubtitleScanResult(null);
-                      try {
-                        const result = await desktopApi.scanSubtitleDirs();
-                        setSubtitleScanResult(result);
-                        if (result.matched > 0) {
-                          // Refresh movie data so newly linked subtitles appear immediately
-                          await refreshMovies(deferredSearch);
-                          try {
-                            const allMovies = await desktopApi.listAllMovies();
-                            setAllMoviesPool(allMovies);
-                          } catch { /* not critical */ }
-                        }
-                      } catch { /* ignore */ }
-                      setSubtitleScanRunning(false);
-                    }}
-                  >
-                    {subtitleScanRunning ? "Scanning…" : "🔍 Subtitle Scan"}
-                  </button>
-                </div>
-                {subtitleScanResult && (
-                  <div className="subtitle-scan-result">
-                    <strong>Scan complete</strong> — {subtitleScanResult.total} files found ·{" "}
-                    <span style={{ color: "var(--success, #4caf50)" }}>{subtitleScanResult.matched} matched</span> ·{" "}
-                    {subtitleScanResult.unmatched} unmatched · {subtitleScanResult.skipped} skipped
-                  </div>
-                )}
-              </div>
-
-              <div className="panel">
-                <p className="eyebrow">Architecture</p>
-                <h3>Main process responsibilities</h3>
-                <ul className="plain-list">
-                  <li>Scan folders, rename, and move files</li>
-                  <li>Own SQLite source-of-truth records</li>
-                  <li>Fetch poster metadata from the web as a second step</li>
-                  <li>Expose only secure IPC methods through preload</li>
-                </ul>
-              </div>
-            </div>
-          </section>
+          <SettingsPage
+            appState={appState}
+            metadataDraft={metadataDraft}
+            setMetadataDraft={setMetadataDraft}
+            onSaveMetadataSettings={handleSaveMetadataSettings}
+            onBackfillPosters={handleBackfillPosters}
+            organizationDraft={organizationDraft}
+            setOrganizationDraft={setOrganizationDraft}
+            organizationPreview={organizationPreview}
+            onSaveOrganizationSettings={handleSaveOrganizationSettings}
+            applyOrganizationPreset={applyOrganizationPreset}
+            insertOrganizationToken={insertOrganizationToken}
+            setFocusedOrganizationField={setFocusedOrganizationField}
+            playerSettings={playerSettings}
+            setPlayerSettings={setPlayerSettings}
+            setPlayerVolume={setPlayerVolume}
+            onSavePlayerSettings={handleSavePlayerSettings}
+            subtitleScanRunning={subtitleScanRunning}
+            subtitleScanResult={subtitleScanResult}
+            onAddSubtitleDir={handleAddSubtitleDir}
+            onRemoveSubtitleDir={handleRemoveSubtitleDir}
+            onRunSubtitleScan={handleRunSubtitleScan}
+            onPickLibraryFolder={handlePickLibraryFolder}
+          />
         )}
       </main>
 
@@ -2562,129 +1804,48 @@ export function App() {
 
       {/* Floating scan progress bar — bottom-left corner */}
       {scanProgress && (
-        <div className={`scan-toast${isScanning ? " active" : " done"}`}>
-          <div className="scan-toast-top">
-            <span className="scan-toast-label">
-              {isScanning ? "⏳ Scanning…" : "✅ Scan complete"}
-            </span>
-            <div style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
-              {isScanning && (
-                <button
-                  className="scan-toast-stop"
-                  onClick={() => void desktopApi?.cancelScan()}
-                  title="Stop scan (Esc)"
-                  type="button"
-                >⏹</button>
-              )}
-              {!isScanning && (
-                <button
-                  className="scan-toast-stop"
-                  onClick={() => setScanProgress(null)}
-                  title="Dismiss"
-                  type="button"
-                >✕</button>
-              )}
-            </div>
-          </div>
-          <div className="scan-toast-bar-track">
-            <div className="scan-toast-bar-fill" style={{ width: `${progressPercent}%` }} />
-          </div>
-          <div className="scan-toast-info">
-            <span className="scan-toast-pct">{progressPercent}%</span>
-            <span className="scan-toast-count">
-              {scanProgress.imported}/{scanProgress.totalFiles} movies
-            </span>
-            <span className="scan-toast-msg">{scanStageLabel}</span>
-          </div>
-        </div>
+        <ScanToast
+          scanProgress={scanProgress}
+          isScanning={isScanning}
+          progressPercent={progressPercent}
+          scanStageLabel={scanStageLabel}
+          onCancel={() => void desktopApi?.cancelScan()}
+          onDismiss={() => setScanProgress(null)}
+        />
       )}
 
       {/* Duplicate resolution modal */}
       {duplicateGroups.length > 0 && !isScanning && (
-        <div className="dup-modal-overlay">
-          <div className="dup-modal">
-            <div className="dup-modal-header">
-              <div>
-                <p className="eyebrow">Duplicates found</p>
-                <h3>{duplicateGroups.length} group{duplicateGroups.length !== 1 ? "s" : ""} need your decision</h3>
-              </div>
-              <button
-                className="ghost-button"
-                onClick={() => setDuplicateGroups([])}
-                type="button"
-              >✕ Skip all</button>
-            </div>
-            <div className="dup-modal-body">
-              {duplicateGroups.map((group) => (
-                <div className="dup-group" key={group.key}>
-                  <div className="dup-group-title">
-                    {group.videoId && <span className="mode-pill">{group.videoId}</span>}
-                    <strong>{group.title}</strong>
-                  </div>
-                  <div className="dup-files">
-                    {group.files.filter((f, i, arr) => arr.findIndex((x) => x.path === f.path) === i).map((file) => {
-                      const selected = (duplicateSelections[group.key] ?? group.files[0].path) === file.path;
-                      return (
-                        <button
-                          key={file.path}
-                          className={`dup-file${selected ? " selected" : ""}`}
-                          onClick={() => setDuplicateSelections((s) => ({ ...s, [group.key]: file.path }))}
-                          type="button"
-                        >
-                          <div className="dup-file-check">{selected ? "●" : "○"}</div>
-                          <div className="dup-file-info">
-                            <span className="dup-file-name">{file.path.split(/[\\/]/).pop()}</span>
-                            <span className="dup-file-meta">
-                              {file.resolution} · {(file.fileSize / 1024 / 1024).toFixed(0)} MB
-                              {file.autoSelected && <span className="dup-badge">auto-picked</span>}
-                            </span>
-                            <span className="dup-file-path">{file.path}</span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <button
-                    className="dup-resolve-btn"
-                    onClick={async () => {
-                      if (!desktopApi) return;
-                      const keepPath = duplicateSelections[group.key] ?? group.files[0].path;
-                      const deletePaths = group.files.map((f) => f.path).filter((p) => p !== keepPath);
-                      const result = await desktopApi.resolveDuplicate(keepPath, deletePaths, appState?.gentleUnlocked);
-                      if (result.blocked > 0) setStatusMessage(`${result.blocked} gentle-library file(s) removed from library but not deleted (unlock to delete).`);
-                      setDuplicateGroups((prev) => prev.filter((g) => g.key !== group.key));
-                    }}
-                    type="button"
-                  >
-                    ✓ Keep selected · delete {group.files.length - 1} other{group.files.length - 1 !== 1 ? "s" : ""}
-                  </button>
-                </div>
-              ))}
-            </div>
-            {duplicateGroups.length > 1 && (
-              <div className="dup-modal-footer">
-                <button
-                  className="primary-button"
-                  onClick={async () => {
-                    if (!desktopApi) return;
-                    let totalBlocked = 0;
-                    for (const group of duplicateGroups) {
-                      const keepPath = duplicateSelections[group.key] ?? group.files[0].path;
-                      const deletePaths = group.files.map((f) => f.path).filter((p) => p !== keepPath);
-                      const result = await desktopApi.resolveDuplicate(keepPath, deletePaths, appState?.gentleUnlocked);
-                      totalBlocked += result.blocked;
-                    }
-                    if (totalBlocked > 0) setStatusMessage(`${totalBlocked} gentle-library file(s) removed from library but not deleted (unlock to delete).`);
-                    setDuplicateGroups([]);
-                  }}
-                  type="button"
-                >
-                  ✓ Resolve all {duplicateGroups.length} groups
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
+        <DuplicateResolutionModal
+          duplicateGroups={duplicateGroups}
+          duplicateSelections={duplicateSelections}
+          onSelectFile={(groupKey, filePath) =>
+            setDuplicateSelections((s) => ({ ...s, [groupKey]: filePath }))
+          }
+          onResolveGroup={async (groupKey) => {
+            if (!desktopApi) return;
+            const group = duplicateGroups.find((g) => g.key === groupKey);
+            if (!group) return;
+            const keepPath = duplicateSelections[groupKey] ?? group.files[0].path;
+            const deletePaths = group.files.map((f) => f.path).filter((p) => p !== keepPath);
+            const result = await desktopApi.resolveDuplicate(keepPath, deletePaths, appState?.gentleUnlocked);
+            if (result.blocked > 0) setStatusMessage(`${result.blocked} gentle-library file(s) removed from library but not deleted (unlock to delete).`);
+            setDuplicateGroups((prev) => prev.filter((g) => g.key !== groupKey));
+          }}
+          onResolveAll={async () => {
+            if (!desktopApi) return;
+            let totalBlocked = 0;
+            for (const group of duplicateGroups) {
+              const keepPath = duplicateSelections[group.key] ?? group.files[0].path;
+              const deletePaths = group.files.map((f) => f.path).filter((p) => p !== keepPath);
+              const result = await desktopApi.resolveDuplicate(keepPath, deletePaths, appState?.gentleUnlocked);
+              totalBlocked += result.blocked;
+            }
+            if (totalBlocked > 0) setStatusMessage(`${totalBlocked} gentle-library file(s) removed from library but not deleted (unlock to delete).`);
+            setDuplicateGroups([]);
+          }}
+          onSkipAll={() => setDuplicateGroups([])}
+        />
       )}
     </div>
   );

@@ -138,6 +138,7 @@ export function App() {
   const [playerDuration, setPlayerDuration] = useState(0);
   const [playerSubtitles, setPlayerSubtitles] = useState<OnlineSubtitleResult[]>([]);
   const [playerSubTrackUrl, setPlayerSubTrackUrl] = useState<string | null>(null);
+  const [playerSubTrackLang, setPlayerSubTrackLang] = useState<string>("und");
   const [playerSubLoading, setPlayerSubLoading] = useState(false);
   const [playerSubSearching, setPlayerSubSearching] = useState(false);
   const [playerShowSubPanel, setPlayerShowSubPanel] = useState(false);
@@ -697,7 +698,7 @@ export function App() {
     }
     setPlayerMovieId(movie.id);
     setPlayerSubTrackUrl(null);
-    setPlayerSubtitles([]);
+    setPlayerSubTrackLang("und");
     setPlayerSubLangFilter("all");
     setPlayerSubTargetLang("en");
     setPlayerSubDownloadingId(null);
@@ -712,15 +713,16 @@ export function App() {
       const localSub = movie.subtitles[0];
       try {
         const content = await desktopApi.playerDownloadSubtitle(`file:///${localSub.path.replace(/\\/g, "/")}`);
-        if (content) applySubtitle(content);
+        if (content) applySubtitle(content, localSub.language || "und");
       } catch { /* ignore */ }
     }
   }
 
-  function applySubtitle(srtContent: string): void {
+  function applySubtitle(srtContent: string, lang = "und"): void {
     const vtt = srtToVtt(srtContent);
     const blob = new Blob([vtt], { type: "text/vtt" });
     const url = URL.createObjectURL(blob);
+    setPlayerSubTrackLang(lang);
     setPlayerSubTrackUrl(url);
   }
 
@@ -731,7 +733,7 @@ export function App() {
     try {
       const content = await desktopApi.playerDownloadSubtitle(sub.downloadUrl);
       if (content) {
-        applySubtitle(content);
+        applySubtitle(content, sub.languageCode || "und");
         setPlayerShowSubPanel(false);
       }
     } catch { /* ignore */ }
@@ -791,6 +793,21 @@ export function App() {
     });
   }
 
+  async function autoResolveDuplicateGroups(
+    groups: DuplicateGroup[],
+    gentleUnlocked: boolean
+  ): Promise<number> {
+    if (!desktopApi) return 0;
+    let blocked = 0;
+    for (const g of groups) {
+      const keepPath = g.files.find((f) => f.autoSelected)?.path ?? g.files[0].path;
+      const deletePaths = g.files.map((f) => f.path).filter((p) => p !== keepPath);
+      const result = await desktopApi.resolveDuplicate(keepPath, deletePaths, gentleUnlocked);
+      blocked += result.blocked;
+    }
+    return blocked;
+  }
+
   async function handleScanSaved(): Promise<void> {
     if (!desktopApi || !appState) {
       return;
@@ -815,13 +832,7 @@ export function App() {
       let autoResolveBlocked = 0;
       if (summary.duplicateGroups.length > 0) {
         if (scanOptionsDraft.autoResolveDuplicates) {
-          // Auto-resolve: keep autoSelected (best quality), delete the rest silently
-          for (const g of summary.duplicateGroups) {
-            const keepPath = g.files.find((f) => f.autoSelected)?.path ?? g.files[0].path;
-            const deletePaths = g.files.map((f) => f.path).filter((p) => p !== keepPath);
-            const result = await desktopApi.resolveDuplicate(keepPath, deletePaths, appState?.gentleUnlocked);
-            autoResolveBlocked += result.blocked;
-          }
+          autoResolveBlocked = await autoResolveDuplicateGroups(summary.duplicateGroups, appState?.gentleUnlocked ?? false);
         } else {
           const selections: Record<string, string> = {};
           for (const g of summary.duplicateGroups) {
@@ -884,12 +895,7 @@ export function App() {
       let autoResolveBlocked = 0;
       if (summary.duplicateGroups.length > 0) {
         if (scanOptionsDraft.autoResolveDuplicates) {
-          for (const g of summary.duplicateGroups) {
-            const keepPath = g.files.find((f) => f.autoSelected)?.path ?? g.files[0].path;
-            const deletePaths = g.files.map((f) => f.path).filter((p) => p !== keepPath);
-            const result = await desktopApi.resolveDuplicate(keepPath, deletePaths, appState?.gentleUnlocked);
-            autoResolveBlocked += result.blocked;
-          }
+          autoResolveBlocked = await autoResolveDuplicateGroups(summary.duplicateGroups, appState?.gentleUnlocked ?? false);
         } else {
           const selections: Record<string, string> = {};
           for (const g of summary.duplicateGroups) {
@@ -1967,7 +1973,7 @@ export function App() {
                           key={playerSubTrackUrl}
                           kind="subtitles"
                           src={playerSubTrackUrl}
-                          srcLang="ja"
+                          srcLang={playerSubTrackLang}
                           label="Subtitle"
                           default
                         />
@@ -2157,7 +2163,7 @@ export function App() {
                         onClick={async () => {
                           if (!desktopApi) return;
                           const content = await desktopApi.playerDownloadSubtitle(`file:///${sub.path.replace(/\\/g, "/")}`);
-                          if (content) { applySubtitle(content); setPlayerShowSubPanel(false); }
+                          if (content) { applySubtitle(content, sub.language || "und"); setPlayerShowSubPanel(false); }
                         }}>
                         📄 {sub.language || sub.path.split(/[\\/]/).pop()}
                       </button>

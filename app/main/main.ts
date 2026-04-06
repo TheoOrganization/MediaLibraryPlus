@@ -532,18 +532,19 @@ function registerHandlers(): void {
     return buildShellState();
   });
 
-  ipcMain.handle("subtitle:scan", (): SubtitleScanResult => {
+  ipcMain.handle("subtitle:scan", async (): Promise<SubtitleScanResult> => {
     const subtitleDirs = database.getSubtitleDirs();
     const subtitleExts = new Set([".srt", ".vtt", ".ass", ".ssa"]);
     let total = 0, matched = 0, skipped = 0, unmatched = 0;
 
-    const walkDir = (dir: string): string[] => {
+    const walkDir = async (dir: string): Promise<string[]> => {
       const files: string[] = [];
       try {
-        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+        for (const entry of entries) {
           const fullPath = path.join(dir, entry.name);
           if (entry.isDirectory()) {
-            files.push(...walkDir(fullPath));
+            files.push(...await walkDir(fullPath));
           } else if (entry.isFile() && subtitleExts.has(path.extname(entry.name).toLowerCase())) {
             files.push(fullPath);
           }
@@ -564,7 +565,7 @@ function registerHandlers(): void {
     };
 
     for (const dir of subtitleDirs) {
-      for (const subtitlePath of walkDir(dir)) {
+      for (const subtitlePath of await walkDir(dir)) {
         total++;
         const candidates = extractVideoIdCandidates(
           path.basename(subtitlePath, path.extname(subtitlePath))
@@ -588,8 +589,8 @@ function registerHandlers(): void {
           let finalPath = subtitlePath;
           if (subtitlePath !== newPath) {
             try {
-              fs.copyFileSync(subtitlePath, newPath);
-              fs.unlinkSync(subtitlePath);
+              await fs.promises.copyFile(subtitlePath, newPath);
+              await fs.promises.unlink(subtitlePath);
               finalPath = newPath;
             } catch { /* keep original path if rename fails */ }
           }

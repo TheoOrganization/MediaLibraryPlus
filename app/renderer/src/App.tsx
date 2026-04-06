@@ -11,11 +11,7 @@ import type {
   AppShellState,
   DuplicateGroup,
   LibraryMode,
-  MetadataSettings,
   MovieRecord,
-  OnlineSubtitleResult,
-  OrganizationSettings,
-  PlayerSettings,
   ScanAutomationOptions,
   ScanProgress,
   ScanSummary,
@@ -27,6 +23,8 @@ import {
 } from "../../shared/organizationTemplates";
 import { PosterVisual } from "./components/PosterVisual";
 import { SamplePosterCard } from "./components/SamplePosterCard";
+import { usePlayer } from "./hooks/usePlayer";
+import { useSettings } from "./hooks/useSettings";
 import {
   buildOrganizationPreview,
   buildPosterBackfillMessage,
@@ -37,7 +35,6 @@ import {
   getRejectedStatusLabel,
   getScanStageLabel,
   inferActressFromPath,
-  srtToVtt,
 } from "./utils";
 
 const pages: { id: AppPage; label: string }[] = [
@@ -62,30 +59,8 @@ const activeScanStages = new Set(["preparing", "discovering", "processing"]);
 
 const MIN_DRAG_THRESHOLD = 5;
 
-const defaultMetadataDraft: MetadataSettings = {
-  tmdbReadAccessToken: "",
-  language: "en-US",
-  region: "US",
-  autoFetchWebPosters: true
-};
 
-const defaultOrganizationDraft: OrganizationSettings = {
-  ...DEFAULT_ORGANIZATION_SETTINGS
-};
 
-const defaultScanOptions: ScanAutomationOptions = {
-  importOnlyCompleteVideos: true,
-  importBetterQuality: true,
-  autoResolveDuplicates: false,
-  moveRename: false,
-  copyToLibrary: false,
-  scanAllSubfolders: true,
-  resolveLongPath: true,
-  autoConvertToMp4: false,
-  autoMatchSubtitle: true,
-  addToNormalModeLibrary: true,
-  addToGentleModeLibrary: false
-};
 
 export function App() {
   const desktopApi = window.desktopApi;
@@ -114,15 +89,64 @@ export function App() {
   const [recentProcessedFiles, setRecentProcessedFiles] = useState<string[]>([]);
   const [subtitleScanRunning, setSubtitleScanRunning] = useState(false);
   const [subtitleScanResult, setSubtitleScanResult] = useState<SubtitleScanResult | null>(null);
-  const [metadataDraft, setMetadataDraft] = useState<MetadataSettings>(defaultMetadataDraft);
-  const [organizationDraft, setOrganizationDraft] = useState<OrganizationSettings>(
-    defaultOrganizationDraft
-  );
-  const [focusedOrganizationField, setFocusedOrganizationField] =
-    useState<keyof OrganizationSettings>("gentlePathTemplate");
-  const [scanOptionsDraft, setScanOptionsDraft] = useState<ScanAutomationOptions>(
-    defaultScanOptions
-  );
+  const [allMoviesPool, setAllMoviesPool] = useState<MovieRecord[]>([]);
+
+  // ── Custom hooks ──────────────────────────────────────────────────────────
+  const settings = useSettings({
+    desktopApi,
+    onStateChange: (state) => {
+      setAppState(state);
+    },
+    onStatus: setStatusMessage,
+  });
+  const {
+    metadataDraft, setMetadataDraft,
+    organizationDraft, setOrganizationDraft,
+    focusedOrganizationField, setFocusedOrganizationField,
+    scanOptionsDraft, setScanOptionsDraft,
+    initFromAppState,
+    handleSaveMetadataSettings,
+    handleSaveOrganizationSettings,
+    insertOrganizationToken,
+    applyOrganizationPreset,
+  } = settings;
+
+  const player = usePlayer({ desktopApi, movies, allMoviesPool });
+  const {
+    videoRef,
+    playerContainerRef,
+    playerConfigRef,
+    playerMovieIdRef,
+    playerMovieId, setPlayerMovieId,
+    playerFileUrl, setPlayerFileUrl,
+    playerPlaying, setPlayerPlaying,
+    playerVolume, setPlayerVolume,
+    playerMuted, setPlayerMuted,
+    playerCurrentTime, setPlayerCurrentTime,
+    playerDuration, setPlayerDuration,
+    playerSubtitles, setPlayerSubtitles,
+    playerSubTrackUrl, setPlayerSubTrackUrl,
+    playerSubTrackLang, setPlayerSubTrackLang,
+    playerSubLoading,
+    playerSubSearching, setPlayerSubSearching,
+    playerShowSubPanel, setPlayerShowSubPanel,
+    playerSubLangFilter, setPlayerSubLangFilter,
+    playerSubTargetLang, setPlayerSubTargetLang,
+    playerSubDownloadingId,
+    playerSubHasSearched, setPlayerSubHasSearched,
+    playerSettings, setPlayerSettings,
+    playerShowMovieList, setPlayerShowMovieList,
+    playerHoveredMovieId, setPlayerHoveredMovieId,
+    playerRate, setPlayerRate,
+    playerShowConfig, setPlayerShowConfig,
+    playerIsFullscreen,
+    loadMovieIntoPlayer,
+    applySubtitle,
+    handleDownloadSubtitle,
+    handleSearchSubtitles,
+    navigatePlaylist,
+  } = player;
+
   const posterWarmupRef = useRef<Set<string>>(new Set());
   const deferredSearch = useDeferredValue(searchInput);
   const [contextMenu, setContextMenu] = useState<{
@@ -133,40 +157,9 @@ export function App() {
   const [selectedActress, setSelectedActress] = useState<string | null>(null);
   const [actressPhotos, setActressPhotos] = useState<Record<string, string>>({});
   const [isRefreshingActressPhotos, setIsRefreshingActressPhotos] = useState(false);
-  const [allMoviesPool, setAllMoviesPool] = useState<MovieRecord[]>([]);
   const [actressModeFilter, setActressModeFilter] = useState<"all" | "normal" | "gentle">("all");
 
   // ── Player state ──────────────────────────────────────────────────────────
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const [playerMovieId, setPlayerMovieId] = useState<string | null>(null);
-  const [playerFileUrl, setPlayerFileUrl] = useState<string | null>(null);
-  const [playerPlaying, setPlayerPlaying] = useState(false);
-  const [playerVolume, setPlayerVolume] = useState(1);
-  const [playerMuted, setPlayerMuted] = useState(false);
-  const [playerCurrentTime, setPlayerCurrentTime] = useState(0);
-  const [playerDuration, setPlayerDuration] = useState(0);
-  const [playerSubtitles, setPlayerSubtitles] = useState<OnlineSubtitleResult[]>([]);
-  const [playerSubTrackUrl, setPlayerSubTrackUrl] = useState<string | null>(null);
-  const [playerSubTrackLang, setPlayerSubTrackLang] = useState<string>("und");
-  const [playerSubLoading, setPlayerSubLoading] = useState(false);
-  const [playerSubSearching, setPlayerSubSearching] = useState(false);
-  const [playerShowSubPanel, setPlayerShowSubPanel] = useState(false);
-  const [playerSubLangFilter, setPlayerSubLangFilter] = useState<string>("all");
-  const [playerSubTargetLang, setPlayerSubTargetLang] = useState<string>("en");
-  const [playerSubDownloadingId, setPlayerSubDownloadingId] = useState<string | null>(null);
-  const [playerSubHasSearched, setPlayerSubHasSearched] = useState(false);
-  const [playerSettings, setPlayerSettings] = useState<PlayerSettings>({
-    defaultVolume: 1, subtitleFontSize: 20, subtitleColor: "#ffffff",
-    autoPlayNext: false, rememberPosition: true
-  });
-  const [playerShowMovieList, setPlayerShowMovieList] = useState(false);
-  const [playerHoveredMovieId, setPlayerHoveredMovieId] = useState<string | null>(null);
-  const [playerRate, setPlayerRate] = useState(1);
-  const [playerShowConfig, setPlayerShowConfig] = useState(false);
-  const [playerIsFullscreen, setPlayerIsFullscreen] = useState(false);
-  const playerContainerRef = useRef<HTMLDivElement>(null);
-  const playerConfigRef = useRef<HTMLDivElement>(null);
-  const positionMemoryRef = useRef<Map<string, number>>(new Map());
   const selectedMovie = movies.find((movie) => movie.id === selectedMovieId) ?? null;
   const sortedMovies = useMemo(() => [...movies].sort((a, b) => {
     switch (sortMode) {
@@ -257,12 +250,6 @@ export function App() {
   selectedMovieIdRef.current = selectedMovieId;
   const gridColumnsRef = useRef(gridColumns);
   gridColumnsRef.current = gridColumns;
-  const playerMovieIdRef = useRef<string | null>(null);
-  playerMovieIdRef.current = playerMovieId;
-  const allMoviesPoolRef = useRef<MovieRecord[]>([]);
-  allMoviesPoolRef.current = allMoviesPool;
-  const playerSettingsRef = useRef(playerSettings);
-  playerSettingsRef.current = playerSettings;
   const selectedIdSet = new Set(selectedIds);
   const organizationPreview = buildOrganizationPreview(
     organizationDraft,
@@ -472,16 +459,12 @@ export function App() {
         // N → next movie, P → previous movie
         if (e.key === "n" || e.key === "N") {
           e.preventDefault();
-          const pool = allMoviesPoolRef.current.length > 0 ? allMoviesPoolRef.current : moviesRef.current;
-          const idx = pool.findIndex((m) => m.id === playerMovieIdRef.current);
-          if (idx >= 0 && idx < pool.length - 1) void loadMovieIntoPlayer(pool[idx + 1]);
+          navigatePlaylist(1);
           return;
         }
         if (e.key === "p" || e.key === "P") {
           e.preventDefault();
-          const pool = allMoviesPoolRef.current.length > 0 ? allMoviesPoolRef.current : moviesRef.current;
-          const idx = pool.findIndex((m) => m.id === playerMovieIdRef.current);
-          if (idx > 0) void loadMovieIntoPlayer(pool[idx - 1]);
+          navigatePlaylist(-1);
           return;
         }
       }
@@ -520,61 +503,6 @@ export function App() {
       })
       .catch(() => undefined);
   }, [desktopApi, isScanning]);
-
-  // Enable subtitle track programmatically — `default` attr is unreliable for dynamically-added tracks
-  useEffect(() => {
-    if (!playerSubTrackUrl || !videoRef.current) return;
-    const video = videoRef.current;
-    const enable = () => {
-      for (let i = 0; i < video.textTracks.length; i++) {
-        video.textTracks[i].mode = "showing";
-      }
-    };
-    enable();
-    const t = setTimeout(enable, 300);
-    return () => clearTimeout(t);
-  }, [playerSubTrackUrl]);
-
-  // Revoke previous blob URL when subtitle track changes to avoid memory leaks
-  useEffect(() => {
-    return () => {
-      if (playerSubTrackUrl) URL.revokeObjectURL(playerSubTrackUrl);
-    };
-  }, [playerSubTrackUrl]);
-
-  // Sync volume & mute to video imperatively (React doesn't support `volume` as a prop)
-  useEffect(() => {
-    if (!videoRef.current) return;
-    videoRef.current.volume = playerVolume;
-    videoRef.current.muted = playerMuted;
-  }, [playerVolume, playerMuted]);
-
-  // Sync playback rate to video element
-  useEffect(() => {
-    if (videoRef.current) videoRef.current.playbackRate = playerRate;
-  }, [playerRate]);
-
-  // Track OS-level fullscreen changes (e.g. Esc key)
-  useEffect(() => {
-    const handler = () => setPlayerIsFullscreen(Boolean(document.fullscreenElement));
-    document.addEventListener("fullscreenchange", handler);
-    return () => document.removeEventListener("fullscreenchange", handler);
-  }, []);
-
-  // Close player config panel when clicking outside both the panel and ⚙ button
-  useEffect(() => {
-    if (!playerShowConfig) return;
-    function handleClickOutside(e: MouseEvent): void {
-      const target = e.target as Node;
-      const insideBtn = playerConfigRef.current?.contains(target);
-      const insidePanel = (target as Element).closest?.(".player-config-panel");
-      if (!insideBtn && !insidePanel) {
-        setPlayerShowConfig(false);
-      }
-    }
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, [playerShowConfig]);
 
   const actressDirectory= (() => {
     const pool = allMoviesPool.length > 0 ? allMoviesPool : movies;
@@ -622,8 +550,7 @@ export function App() {
 
     const shellState = await desktopApi.getAppState();
     setAppState(shellState);
-    setMetadataDraft(shellState.metadataSettings);
-    setOrganizationDraft(shellState.organizationSettings);
+    initFromAppState(shellState);
 
     // Load first page of movies immediately
     try {
@@ -661,61 +588,9 @@ export function App() {
     // Load player settings
     try {
       const ps = await desktopApi.playerGetSettings();
-      setPlayerSettings(ps);
-      setPlayerVolume(ps.defaultVolume);
+      player.setPlayerSettings(ps);
+      player.setPlayerVolume(ps.defaultVolume);
     } catch { /* not critical */ }
-  }
-
-  async function loadMovieIntoPlayer(movie: MovieRecord): Promise<void> {
-    if (!desktopApi) return;
-    // Save current position before switching movies
-    if (playerMovieIdRef.current && playerSettingsRef.current.rememberPosition && videoRef.current) {
-      const t = videoRef.current.currentTime;
-      if (t > 5) positionMemoryRef.current.set(playerMovieIdRef.current, t);
-    }
-    setPlayerMovieId(movie.id);
-    setPlayerSubTrackUrl(null);
-    setPlayerSubTrackLang("und");
-    setPlayerSubLangFilter("all");
-    setPlayerSubTargetLang("en");
-    setPlayerSubDownloadingId(null);
-    setPlayerSubHasSearched(false);
-    setPlayerCurrentTime(0);
-    setPlayerDuration(0);
-    setPlayerPlaying(false);
-    const fileUrl = await desktopApi.playerGetFileUrl(movie.sourcePath);
-    setPlayerFileUrl(fileUrl);
-    // Auto-load first local subtitle if available
-    if (movie.subtitles.length > 0 && desktopApi) {
-      const localSub = movie.subtitles[0];
-      try {
-        const content = await desktopApi.playerDownloadSubtitle(`file:///${localSub.path.replace(/\\/g, "/")}`);
-        if (content) applySubtitle(content, localSub.language || "und");
-      } catch { /* ignore */ }
-    }
-  }
-
-  function applySubtitle(srtContent: string, lang = "und"): void {
-    const vtt = srtToVtt(srtContent);
-    const blob = new Blob([vtt], { type: "text/vtt" });
-    const url = URL.createObjectURL(blob);
-    setPlayerSubTrackLang(lang);
-    setPlayerSubTrackUrl(url);
-  }
-
-  async function handleDownloadSubtitle(sub: OnlineSubtitleResult): Promise<void> {
-    if (!desktopApi) return;
-    setPlayerSubDownloadingId(sub.id);
-    setPlayerSubLoading(true);
-    try {
-      const content = await desktopApi.playerDownloadSubtitle(sub.downloadUrl);
-      if (content) {
-        applySubtitle(content, sub.languageCode || "und");
-        setPlayerShowSubPanel(false);
-      }
-    } catch { /* ignore */ }
-    setPlayerSubDownloadingId(null);
-    setPlayerSubLoading(false);
   }
 
   async function refreshMovies(query?: string, append = false): Promise<void> {
@@ -821,8 +696,7 @@ export function App() {
       }
       const nextState = await desktopApi.getAppState();
       setAppState(nextState);
-      setMetadataDraft(nextState.metadataSettings);
-      setOrganizationDraft(nextState.organizationSettings);
+      initFromAppState(nextState);
 
       await refreshMovies(deferredSearch);
       const blockedNote = autoResolveBlocked > 0
@@ -884,8 +758,7 @@ export function App() {
       }
       const nextState = await desktopApi.getAppState();
       setAppState(nextState);
-      setMetadataDraft(nextState.metadataSettings);
-      setOrganizationDraft(nextState.organizationSettings);
+      initFromAppState(nextState);
 
       await refreshMovies(deferredSearch);
       const blockedNote = autoResolveBlocked > 0
@@ -897,57 +770,6 @@ export function App() {
         error instanceof Error ? error.message : "The scan failed unexpectedly."
       );
     }
-  }
-
-  async function handleSaveMetadataSettings(): Promise<void> {
-    if (!desktopApi) {
-      setStatusMessage("Desktop bridge unavailable. Restart MLA+ and try again.");
-      return;
-    }
-
-    const normalized: MetadataSettings = {
-      tmdbReadAccessToken: metadataDraft.tmdbReadAccessToken.trim(),
-      language: metadataDraft.language.trim() || "en-US",
-      region: metadataDraft.region.trim() || "US",
-      autoFetchWebPosters: metadataDraft.autoFetchWebPosters
-    };
-
-    const nextState = await desktopApi.saveMetadataSettings(normalized);
-    setAppState(nextState);
-    setMetadataDraft(nextState.metadataSettings);
-    setOrganizationDraft(nextState.organizationSettings);
-    setStatusMessage(
-      normalized.tmdbReadAccessToken
-        ? "Poster settings saved. Video-ID lookup is active, and TMDB title fallback is enabled."
-        : "Poster settings saved. Video-ID lookup is active, and TMDB title fallback is off."
-    );
-  }
-
-  async function handleSaveOrganizationSettings(): Promise<void> {
-    if (!desktopApi) {
-      setStatusMessage("Desktop bridge unavailable. Restart MLA+ and try again.");
-      return;
-    }
-
-    const normalized: OrganizationSettings = {
-      normalPathTemplate:
-        organizationDraft.normalPathTemplate.trim() ||
-        DEFAULT_ORGANIZATION_SETTINGS.normalPathTemplate,
-      gentlePathTemplate:
-        organizationDraft.gentlePathTemplate.trim() ||
-        DEFAULT_ORGANIZATION_SETTINGS.gentlePathTemplate,
-      fileNameTemplate:
-        organizationDraft.fileNameTemplate.trim() ||
-        DEFAULT_ORGANIZATION_SETTINGS.fileNameTemplate,
-      normalLibraryPath: organizationDraft.normalLibraryPath,
-      gentleLibraryPath: organizationDraft.gentleLibraryPath
-    };
-
-    const nextState = await desktopApi.saveOrganizationSettings(normalized);
-    setAppState(nextState);
-    setOrganizationDraft(nextState.organizationSettings);
-    setMetadataDraft(nextState.metadataSettings);
-    setStatusMessage("Naming setup saved. New imports and library moves will use this structure.");
   }
 
   async function handleBackfillPosters(): Promise<void> {
@@ -1045,8 +867,7 @@ export function App() {
 
     const nextState = await desktopApi.getAppState();
     setAppState(nextState);
-    setMetadataDraft(nextState.metadataSettings);
-    setOrganizationDraft(nextState.organizationSettings);
+    initFromAppState(nextState);
     setShowPinPrompt(false);
     setPinInput("");
   }
@@ -1067,23 +888,6 @@ export function App() {
         ? `${missingIds.length} title${missingIds.length === 1 ? "" : "s"} without posters selected.`
         : "Every visible title already has a poster."
     );
-  }
-
-  function insertOrganizationToken(token: string): void {
-    setOrganizationDraft((current) => {
-      const currentValue = current[focusedOrganizationField];
-      const spacer =
-        currentValue.length > 0 && !/[\\/ ]$/.test(currentValue) ? " " : "";
-
-      return {
-        ...current,
-        [focusedOrganizationField]: `${currentValue}${spacer}${token}`.trimStart()
-      };
-    });
-  }
-
-  function applyOrganizationPreset(preset: OrganizationSettings): void {
-    setOrganizationDraft(preset);
   }
 
   function changeGridColumns(cols: number): void {
@@ -1929,18 +1733,12 @@ export function App() {
                       onDurationChange={() => setPlayerDuration(videoRef.current?.duration ?? 0)}
                       onLoadedMetadata={() => {
                         if (!videoRef.current) return;
-                        if (playerSettingsRef.current.rememberPosition) {
-                          const saved = positionMemoryRef.current.get(playerMovieId ?? "");
-                          if (saved && saved > 5) videoRef.current.currentTime = saved;
-                        }
                         void videoRef.current.play().catch(() => {});
                       }}
                       onEnded={() => {
                         setPlayerPlaying(false);
-                        if (playerSettingsRef.current.autoPlayNext) {
-                          const pool = allMoviesPoolRef.current.length > 0 ? allMoviesPoolRef.current : moviesRef.current;
-                          const idx = pool.findIndex((m) => m.id === playerMovieIdRef.current);
-                          if (idx >= 0 && idx < pool.length - 1) void loadMovieIntoPlayer(pool[idx + 1]);
+                        if (playerSettings.autoPlayNext) {
+                          navigatePlaylist(1);
                         }
                       }}
                       style={{ "--sub-size": `${playerSettings.subtitleFontSize}px`, "--sub-color": playerSettings.subtitleColor } as React.CSSProperties}
@@ -2176,25 +1974,8 @@ export function App() {
                         className="player-sub-search-btn"
                         type="button"
                         disabled={playerSubSearching || !playerMovie?.videoId}
-                        onClick={async () => {
-                          if (!desktopApi || !playerMovie?.videoId) return;
-                          setPlayerSubSearching(true);
-                          setPlayerSubtitles([]);
-                          setPlayerSubHasSearched(false);
-                          try {
-                            const all = await desktopApi.playerFetchSubtitles(playerMovie.videoId);
-                            const filtered = playerSubTargetLang === "all"
-                              ? all
-                              : all.filter((s) =>
-                                  s.languageCode === playerSubTargetLang ||
-                                  s.languageCode.startsWith(playerSubTargetLang + "-") ||
-                                  s.language.toLowerCase() === playerSubTargetLang ||
-                                  s.language.toLowerCase().startsWith(playerSubTargetLang + " ")
-                                );
-                            setPlayerSubtitles(filtered);
-                          } catch { /* ignore */ }
-                          setPlayerSubHasSearched(true);
-                          setPlayerSubSearching(false);
+                        onClick={() => {
+                          if (playerMovie?.videoId) void handleSearchSubtitles(playerMovie.videoId);
                         }}
                       >
                         {playerSubSearching ? "Searching…" : "🔍 Search"}

@@ -23,6 +23,9 @@ import {
 } from "../../shared/organizationTemplates";
 import { PosterVisual } from "./components/PosterVisual";
 import { SamplePosterCard } from "./components/SamplePosterCard";
+import { ContextMenu } from "./components/ContextMenu";
+import { PinPromptDialog } from "./components/PinPromptDialog";
+import { ScanOptionsDialog } from "./components/ScanOptionsDialog";
 import { usePlayer } from "./hooks/usePlayer";
 import { useSettings } from "./hooks/useSettings";
 import {
@@ -2530,226 +2533,31 @@ export function App() {
       </main>
 
       {showScanOptionsPrompt && (
-        <div className="modal-backdrop">
-          <div className="modal-card scan-modal">
-            <p className="eyebrow">Scan — {pendingScanMode} library</p>
-            <h3>Set up your scan</h3>
-
-            {/* ── SECTION 1: Library destination ── */}
-            <div className="scan-section">
-              <p className="scan-section-label">📁 Library folder (destination)</p>
-              <div className="scan-library-path">
-                {(pendingScanMode === "normal"
-                  ? organizationDraft.normalLibraryPath
-                  : organizationDraft.gentleLibraryPath) || (
-                  <span className="muted-inline">
-                    Not set — files will stay in their original location
-                    <br />
-                    <small>Set a library path in Settings → Library storage</small>
-                  </span>
-                )}
-                {(pendingScanMode === "normal"
-                  ? organizationDraft.normalLibraryPath
-                  : organizationDraft.gentleLibraryPath) && (
-                  <span className="path-chip">
-                    {pendingScanMode === "normal"
-                      ? organizationDraft.normalLibraryPath
-                      : organizationDraft.gentleLibraryPath}
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {/* ── SECTION 2: File handling ── */}
-            <div className="scan-section">
-              <p className="scan-section-label">📂 File handling</p>
-              <p className="subtle" style={{ margin: "0.25rem 0 0" }}>
-                Files stay exactly where they are. MLA+ only registers their location — nothing is moved or copied during a scan.
-              </p>
-            </div>
-
-            {/* ── SECTION 3: Scan options ── */}
-            <div className="scan-section">
-              <p className="scan-section-label">⚙️ Scan options</p>
-              <div className="options-grid">
-                <label className="toggle-field">
-                  <input
-                    checked={scanOptionsDraft.importOnlyCompleteVideos}
-                    onChange={(event) =>
-                      setScanOptionsDraft((current) => ({
-                        ...current,
-                        importOnlyCompleteVideos: event.target.checked
-                      }))
-                    }
-                    type="checkbox"
-                  />
-                  <span>Import only complete videos</span>
-                </label>
-                <label className="toggle-field">
-                  <input
-                    checked={scanOptionsDraft.importBetterQuality}
-                    onChange={(event) =>
-                      setScanOptionsDraft((current) => ({
-                        ...current,
-                        importBetterQuality: event.target.checked
-                      }))
-                    }
-                    type="checkbox"
-                  />
-                  <span>Import better quality</span>
-                </label>
-                <label className="toggle-field">
-                  <input
-                    checked={scanOptionsDraft.autoResolveDuplicates}
-                    onChange={(event) =>
-                      setScanOptionsDraft((current) => ({
-                        ...current,
-                        autoResolveDuplicates: event.target.checked
-                      }))
-                    }
-                    type="checkbox"
-                  />
-                  <span>Auto-resolve duplicates (keep best, delete rest)</span>
-                </label>
-                <label className="toggle-field">
-                  <input
-                    checked={scanOptionsDraft.scanAllSubfolders}
-                    onChange={(event) =>
-                      setScanOptionsDraft((current) => ({
-                        ...current,
-                        scanAllSubfolders: event.target.checked
-                      }))
-                    }
-                    type="checkbox"
-                  />
-                  <span>Auto scan all sub folders</span>
-                </label>
-                <label className="toggle-field">
-                  <input
-                    checked={scanOptionsDraft.resolveLongPath}
-                    onChange={(event) =>
-                      setScanOptionsDraft((current) => ({
-                        ...current,
-                        resolveLongPath: event.target.checked
-                      }))
-                    }
-                    type="checkbox"
-                  />
-                  <span>Resolve files long path</span>
-                </label>
-                <label className="toggle-field">
-                  <input
-                    checked={scanOptionsDraft.autoConvertToMp4}
-                    onChange={(event) =>
-                      setScanOptionsDraft((current) => ({
-                        ...current,
-                        autoConvertToMp4: event.target.checked
-                      }))
-                    }
-                    type="checkbox"
-                  />
-                  <span>Auto convert to mp4</span>
-                </label>
-                <label className="toggle-field">
-                  <input
-                    checked={scanOptionsDraft.autoMatchSubtitle}
-                    onChange={(event) =>
-                      setScanOptionsDraft((current) => ({
-                        ...current,
-                        autoMatchSubtitle: event.target.checked
-                      }))
-                    }
-                    type="checkbox"
-                  />
-                  <span>Auto matching subtitle</span>
-                </label>
-                <label className="toggle-field">
-                  <input
-                    checked={scanOptionsDraft.addToNormalModeLibrary}
-                    onChange={(event) =>
-                      setScanOptionsDraft((current) => ({
-                        ...current,
-                        addToNormalModeLibrary: event.target.checked,
-                        addToGentleModeLibrary: event.target.checked
-                          ? false
-                          : current.addToGentleModeLibrary
-                      }))
-                    }
-                    type="checkbox"
-                  />
-                  <span>Add to Normal Mode library</span>
-                </label>
-                <label className="toggle-field">
-                  <input
-                    checked={scanOptionsDraft.addToGentleModeLibrary}
-                    onChange={(event) =>
-                      setScanOptionsDraft((current) => ({
-                        ...current,
-                        addToGentleModeLibrary: event.target.checked,
-                        addToNormalModeLibrary: event.target.checked
-                          ? false
-                          : current.addToNormalModeLibrary
-                      }))
-                    }
-                    type="checkbox"
-                  />
-                  <span>Add to Gentle Mode library</span>
-                </label>
-              </div>
-            </div>
-
-            <div className="inline-actions">
-              <button
-                className="primary-button"
-                onClick={() => void handleConfirmScanOptions()}
-                type="button"
-              >
-                Choose folder to scan
-              </button>
-              <button
-                className="ghost-button"
-                onClick={() => setShowScanOptionsPrompt(false)}
-                type="button"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
+        <ScanOptionsDialog
+          pendingScanMode={pendingScanMode}
+          organizationDraft={organizationDraft}
+          scanOptionsDraft={scanOptionsDraft}
+          onChangeScanOption={(key, value) => {
+            setScanOptionsDraft((current) => {
+              const next = { ...current, [key]: value };
+              // mutual exclusion for library mode
+              if (key === "addToNormalModeLibrary" && value === true) next.addToGentleModeLibrary = false;
+              if (key === "addToGentleModeLibrary" && value === true) next.addToNormalModeLibrary = false;
+              return next;
+            });
+          }}
+          onConfirm={() => void handleConfirmScanOptions()}
+          onClose={() => setShowScanOptionsPrompt(false)}
+        />
       )}
 
       {showPinPrompt && (
-        <div className="modal-backdrop">
-          <div className="modal-card">
-            <p className="eyebrow">Hidden unlock</p>
-            <h3>Open gentle mode for this session</h3>
-            <input
-              className="search-input"
-              inputMode="numeric"
-              maxLength={8}
-              onChange={(event) => setPinInput(event.target.value)}
-              placeholder="Enter PIN"
-              type="password"
-              value={pinInput}
-            />
-            <div className="inline-actions">
-              <button
-                className="primary-button"
-                onClick={() => void handleUnlock()}
-                type="button"
-              >
-                Unlock
-              </button>
-              <button
-                className="ghost-button"
-                onClick={() => setShowPinPrompt(false)}
-                type="button"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
+        <PinPromptDialog
+          pinInput={pinInput}
+          onPinChange={setPinInput}
+          onUnlock={() => void handleUnlock()}
+          onClose={() => setShowPinPrompt(false)}
+        />
       )}
 
       {selectionBox && (
@@ -2765,106 +2573,27 @@ export function App() {
       )}
 
       {contextMenu && (
-        <div
-          className="ctx-backdrop"
-          onClick={() => setContextMenu(null)}
-          onContextMenu={(e) => { e.preventDefault(); setContextMenu(null); }}
-        >
-          <ul
-            className="ctx-menu"
-            onClick={(e) => e.stopPropagation()}
-            style={{ left: contextMenu.x, top: contextMenu.y }}
-          >
-            <li className="ctx-title">{contextMenu.movie.title}</li>
-            <li className="ctx-sep" />
-            <li>
-              <button
-                className="ctx-item"
-                onClick={() => {
-                  void loadMovieIntoPlayer(contextMenu.movie);
-                  setActivePage("player");
-                  setContextMenu(null);
-                }}
-                type="button"
-              >
-                ▶ Open in built-in player
-              </button>
-            </li>
-            <li>
-              <button
-                className="ctx-item"
-                onClick={() => { void desktopApi?.openFile(contextMenu.movie.sourcePath); setContextMenu(null); }}
-                type="button"
-              >
-                ↗ Play with external app
-              </button>
-            </li>
-            <li>
-              <button
-                className="ctx-item"
-                onClick={() => { void desktopApi?.showInFolder(contextMenu.movie.sourcePath); setContextMenu(null); }}
-                type="button"
-              >
-                📂 Show in File Explorer
-              </button>
-            </li>
-            <li className="ctx-sep" />
-            <li>
-              <button
-                className="ctx-item"
-                onClick={() => { void handleRefreshSelectedPosters([contextMenu.movie.id]); setContextMenu(null); }}
-                type="button"
-              >
-                🔄 Regenerate poster
-              </button>
-            </li>
-            <li className="ctx-sep" />
-            <li>
-              <button
-                className="ctx-item"
-                onClick={() => {
-                  const target = contextMenu.movie.libraryMode === "normal" ? "gentle" : "normal";
-                  void handleMoveOne(contextMenu.movie.id, target);
-                  setContextMenu(null);
-                }}
-                type="button"
-              >
-                → Move to {contextMenu.movie.libraryMode === "normal" ? "gentle" : "normal"}
-              </button>
-            </li>
-            <li className="ctx-sep" />
-            <li>
-              <button
-                className="ctx-item"
-                onClick={() => { toggleSelected(contextMenu.movie.id); setContextMenu(null); }}
-                type="button"
-              >
-                {selectedIdSet.has(contextMenu.movie.id) ? "✓ Deselect" : "☐ Select"}
-              </button>
-            </li>
-            <li className="ctx-sep" />
-            <li>
-              <button
-                className="ctx-item"
-                onClick={() => { void navigator.clipboard.writeText(contextMenu.movie.sourcePath); setContextMenu(null); }}
-                type="button"
-              >
-                📋 Copy file path
-              </button>
-            </li>
-            {contextMenu.movie.videoId && (
-              <li>
-                <button
-                  className="ctx-item"
-                  onClick={() => { void navigator.clipboard.writeText(contextMenu.movie.videoId!); setContextMenu(null); }}
-                  type="button"
-                >
-                  🆔 Copy DVD ID
-                </button>
-              </li>
-            )}
-          </ul>
-        </div>
+        <ContextMenu
+          contextMenu={contextMenu}
+          isSelected={selectedIdSet.has(contextMenu.movie.id)}
+          onClose={() => setContextMenu(null)}
+          onOpenInPlayer={() => {
+            void loadMovieIntoPlayer(contextMenu.movie);
+            setActivePage("player");
+            setContextMenu(null);
+          }}
+          onOpenExternal={() => { void desktopApi?.openFile(contextMenu.movie.sourcePath); setContextMenu(null); }}
+          onShowInFolder={() => { void desktopApi?.showInFolder(contextMenu.movie.sourcePath); setContextMenu(null); }}
+          onRefreshPoster={() => { void handleRefreshSelectedPosters([contextMenu.movie.id]); setContextMenu(null); }}
+          onMove={() => {
+            const target = contextMenu.movie.libraryMode === "normal" ? "gentle" : "normal";
+            void handleMoveOne(contextMenu.movie.id, target);
+            setContextMenu(null);
+          }}
+          onToggleSelect={() => { toggleSelected(contextMenu.movie.id); setContextMenu(null); }}
+          onCopyPath={() => { void navigator.clipboard.writeText(contextMenu.movie.sourcePath); setContextMenu(null); }}
+          onCopyVideoId={contextMenu.movie.videoId ? () => { void navigator.clipboard.writeText(contextMenu.movie.videoId!); setContextMenu(null); } : undefined}
+        />
       )}
 
       {/* Floating scan progress bar — bottom-left corner */}

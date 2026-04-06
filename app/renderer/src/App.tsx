@@ -21,9 +21,9 @@ import {
   DEFAULT_ORGANIZATION_SETTINGS,
   ORGANIZATION_TEMPLATE_TOKENS,
 } from "../../shared/organizationTemplates";
-import { PosterVisual } from "./components/PosterVisual";
 import { SamplePosterCard } from "./components/SamplePosterCard";
 import { ContextMenu } from "./components/ContextMenu";
+import { MovieTile } from "./components/MovieTile";
 import { PinPromptDialog } from "./components/PinPromptDialog";
 import { ScanOptionsDialog } from "./components/ScanOptionsDialog";
 import { usePlayer } from "./hooks/usePlayer";
@@ -1362,45 +1362,19 @@ export function App() {
                   style={{ "--cols": gridColumns, marginTop: "1rem" } as React.CSSProperties}
                 >
                   {sortedMovies.map((movie) => (
-                    <article
-                      className={[
-                        "movie-tile",
-                        movie.id === selectedMovieId ? "active" : "",
-                        selectedIdSet.has(movie.id) ? "selected" : ""
-                      ]
-                        .filter(Boolean)
-                        .join(" ")}
-                      data-movie-id={movie.id}
+                    <MovieTile
                       key={movie.id}
+                      movie={movie}
+                      isActive={movie.id === selectedMovieId}
+                      isSelected={selectedIdSet.has(movie.id)}
+                      showCheckbox
                       onContextMenu={(e) => {
                         e.preventDefault();
                         setContextMenu({ movie, x: e.clientX, y: e.clientY });
                       }}
-                    >
-                      <label className="tile-check">
-                        <input
-                          checked={selectedIdSet.has(movie.id)}
-                          onChange={() => toggleSelected(movie.id)}
-                          type="checkbox"
-                        />
-                        <span />
-                      </label>
-                      <button
-                        className="tile-body"
-                        onClick={(event) => handleTileClick(movie, event)}
-                        type="button"
-                      >
-                        <PosterVisual movie={movie} />
-                        <div className="poster-content">
-                          <span className="mode-pill">{movie.libraryMode}</span>
-                          <strong>{movie.title}</strong>
-                          <small>
-                            {movie.year ?? "Unknown year"} - {movie.resolution}
-                          </small>
-                          <small className="muted-path">{movie.sourcePath}</small>
-                        </div>
-                      </button>
-                    </article>
+                      onClick={(event) => handleTileClick(movie, event)}
+                      onToggleSelect={() => toggleSelected(movie.id)}
+                    />
                   ))}
                 </div>
                 {movies.length < movieTotalCount && (
@@ -1502,30 +1476,20 @@ export function App() {
                     style={{ "--cols": 4, marginTop: "1rem" } as React.CSSProperties}
                   >
                     {actressMovies.map((movie) => (
-                      <article
-                        className={["movie-tile", movie.id === selectedMovieId ? "active" : ""].filter(Boolean).join(" ")}
+                      <MovieTile
                         key={movie.id}
+                        movie={movie}
+                        isActive={movie.id === selectedMovieId}
+                        separator="dot"
                         onContextMenu={(e) => {
                           e.preventDefault();
                           setContextMenu({ movie, x: e.clientX, y: e.clientY });
                         }}
-                      >
-                        <button
-                          className="tile-body"
-                          onClick={() => {
-                            setSelectedMovieId(movie.id);
-                            setActivePage("library");
-                          }}
-                          type="button"
-                        >
-                          <PosterVisual movie={movie} />
-                          <div className="poster-content">
-                            <span className="mode-pill">{movie.libraryMode}</span>
-                            <strong>{movie.title}</strong>
-                            <small>{movie.year ?? "Unknown year"} · {movie.resolution}</small>
-                          </div>
-                        </button>
-                      </article>
+                        onClick={() => {
+                          setSelectedMovieId(movie.id);
+                          setActivePage("library");
+                        }}
+                      />
                     ))}
                   </div>
                 </div>

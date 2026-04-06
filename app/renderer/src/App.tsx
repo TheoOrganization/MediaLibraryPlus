@@ -1,8 +1,6 @@
 import {
   startTransition,
-  useDeferredValue,
   useEffect,
-  useMemo,
   useRef,
   useState
 } from "react";
@@ -35,6 +33,9 @@ import { ScanToast } from "./components/ScanToast";
 import { SettingsPage } from "./components/SettingsPage";
 import { usePlayer } from "./hooks/usePlayer";
 import { useSettings } from "./hooks/useSettings";
+import { useScanProgress } from "./hooks/useScanProgress";
+import { useLibrary } from "./hooks/useLibrary";
+import { useSelection } from "./hooks/useSelection";
 import {
   buildOrganizationPreview,
   buildPosterBackfillMessage,
@@ -55,9 +56,7 @@ const pages: { id: AppPage; label: string }[] = [
   { id: "settings", label: "Settings" }
 ];
 
-const activeScanStages = new Set(["preparing", "discovering", "processing"]);
-
-const MIN_DRAG_THRESHOLD = 5;
+const PAGE_SIZE = 200;
 
 
 
@@ -65,31 +64,18 @@ const MIN_DRAG_THRESHOLD = 5;
 export function App() {
   const desktopApi = window.desktopApi;
   const [appState, setAppState] = useState<AppShellState | null>(null);
-  const [movies, setMovies] = useState<MovieRecord[]>([]);
-  const [movieTotalCount, setMovieTotalCount] = useState(0);
-  const [movieLoadOffset, setMovieLoadOffset] = useState(0);
-  const PAGE_SIZE = 200;
   const [activePage, setActivePage] = useState<AppPage>("home");
-  const [selectedMovieId, setSelectedMovieId] = useState<string | null>(null);
-  const [sortMode, setSortMode] = useState<
-    "actress" | "import-date" | "dvd-id" | "actress-age" | "recent-add" | "oldest" | "newest"
-  >("recent-add");
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [searchInput, setSearchInput] = useState("");
   const [statusMessage, setStatusMessage] = useState("Preparing local library...");
   const [showPinPrompt, setShowPinPrompt] = useState(false);
   const [showScanOptionsPrompt, setShowScanOptionsPrompt] = useState(false);
   const [pendingScanMode, setPendingScanMode] = useState<LibraryMode>("normal");
   const [pinInput, setPinInput] = useState("");
-  const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
-  const [lastScanSummary, setLastScanSummary] = useState<ScanSummary | null>(null);
-  const [duplicateGroups, setDuplicateGroups] = useState<DuplicateGroup[]>([]);
-  // per-group user selection: groupKey → chosen file path
-  const [duplicateSelections, setDuplicateSelections] = useState<Record<string, string>>({});
-  const [recentProcessedFiles, setRecentProcessedFiles] = useState<string[]>([]);
-  const [subtitleScanRunning, setSubtitleScanRunning] = useState(false);
-  const [subtitleScanResult, setSubtitleScanResult] = useState<SubtitleScanResult | null>(null);
-  const [allMoviesPool, setAllMoviesPool] = useState<MovieRecord[]>([]);
+  const [contextMenu, setContextMenu] = useState<{
+    movie: MovieRecord;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [isRefreshingActressPhotos, setIsRefreshingActressPhotos] = useState(false);
 
   // ── Custom hooks ──────────────────────────────────────────────────────────
   const settings = useSettings({
@@ -110,6 +96,48 @@ export function App() {
     insertOrganizationToken,
     applyOrganizationPreset,
   } = settings;
+
+  // Stub ref so useScanProgress can call refreshMovies before useLibrary is wired
+  const refreshMoviesRef = useRef<() => void>(() => {});
+
+  const {
+    scanProgress, setScanProgress,
+    lastScanSummary, setLastScanSummary,
+    duplicateGroups, setDuplicateGroups,
+    duplicateSelections, setDuplicateSelections,
+    recentProcessedFiles,
+    subtitleScanRunning, setSubtitleScanRunning,
+    subtitleScanResult, setSubtitleScanResult,
+    isScanning, progressPercent, scanStageLabel,
+  } = useScanProgress({
+    desktopApi,
+    onScanRefresh: () => refreshMoviesRef.current(),
+  });
+
+  const {
+    movies, setMovies,
+    movieTotalCount, setMovieTotalCount, movieLoadOffset, setMovieLoadOffset,
+    sortMode, setSortMode,
+    selectedMovieId, setSelectedMovieId,
+    searchInput, setSearchInput,
+    allMoviesPool, setAllMoviesPool,
+    actressPhotos, setActressPhotos,
+    selectedActress, setSelectedActress,
+    actressModeFilter, setActressModeFilter,
+    actressGridCols, changeActressGridCols,
+    gridColumns, changeGridColumns,
+    sortedMovies, actressDirectory, deferredSearch,
+    moviesRef,
+    refreshMovies, loadMoreMovies, refreshPostersOnly,
+  } = useLibrary({
+    desktopApi,
+    gentleUnlocked: appState?.gentleUnlocked,
+    isScanning,
+    setActivePage,
+  });
+
+  // Wire scan refresh to the live refreshMovies from useLibrary
+  refreshMoviesRef.current = () => void refreshMovies();
 
   const player = usePlayer({ desktopApi, movies, allMoviesPool });
   const {
@@ -147,59 +175,21 @@ export function App() {
     navigatePlaylist,
   } = player;
 
-  const posterWarmupRef = useRef<Set<string>>(new Set());
-  const deferredSearch = useDeferredValue(searchInput);
-  const [contextMenu, setContextMenu] = useState<{
-    movie: MovieRecord;
-    x: number;
-    y: number;
-  } | null>(null);
-  const [selectedActress, setSelectedActress] = useState<string | null>(null);
-  const [actressPhotos, setActressPhotos] = useState<Record<string, string>>({});
-  const [isRefreshingActressPhotos, setIsRefreshingActressPhotos] = useState(false);
-  const [actressModeFilter, setActressModeFilter] = useState<"all" | "normal" | "gentle">("all");
+  const activePageRef = useRef(activePage);
+  activePageRef.current = activePage;
 
-  // ── Player state ──────────────────────────────────────────────────────────
+  const {
+    selectedIds, setSelectedIds, selectionBox, gridRef,
+    handleGridMouseDown, handleTileClick, toggleSelected,
+  } = useSelection({ moviesRef, activePageRef });
+
   const selectedMovie = movies.find((movie) => movie.id === selectedMovieId) ?? null;
-  const sortedMovies = useMemo(() => [...movies].sort((a, b) => {
-    switch (sortMode) {
-      case "actress":
-        return (a.actresses[0] ?? "").localeCompare(b.actresses[0] ?? "");
-      case "actress-age":
-        return (b.actresses[0] ?? "").localeCompare(a.actresses[0] ?? "");
-      case "import-date":
-        return a.updatedAt.localeCompare(b.updatedAt);
-      case "recent-add":
-        return b.updatedAt.localeCompare(a.updatedAt);
-      case "dvd-id":
-        return (a.videoId ?? "").localeCompare(b.videoId ?? "");
-      case "oldest":
-        return (a.year ?? 9999) - (b.year ?? 9999);
-      case "newest":
-        return (b.year ?? 0) - (a.year ?? 0);
-      default:
-        return 0;
-    }
-  }), [movies, sortMode]);
-  // Track last imported count for real-time scan refresh
-  const lastScanImportedRef = useRef(0);
-  const scanRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isScanningRef = useRef(false);
+  const selectedIdSet = new Set(selectedIds);
+  const organizationPreview = buildOrganizationPreview(
+    organizationDraft,
+    selectedMovie
+  );
 
-  const isScanning = Boolean(scanProgress && activeScanStages.has(scanProgress.stage));
-  isScanningRef.current = isScanning;
-  const progressPercent = getProgressPercent(scanProgress);
-  const scanStageLabel = getScanStageLabel(scanProgress);
-
-  // Multi-select and workspace state
-  const [gridColumns, setGridColumns] = useState(() => {
-    const saved = localStorage.getItem("mla-grid-cols");
-    return saved ? Math.max(3, Math.min(8, Number(saved))) : 4;
-  });
-  const [actressGridCols, setActressGridCols] = useState(() => {
-    const saved = localStorage.getItem("mla-actress-cols");
-    return saved ? Math.max(2, Math.min(9, Number(saved))) : 5;
-  });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(320);
   const sidebarDragRef = useRef<{ startX: number; startWidth: number } | null>(null);
@@ -228,33 +218,6 @@ export function App() {
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
   }
-  const lastClickedIdRef = useRef<string | null>(null);
-  const gridRef = useRef<HTMLDivElement>(null);
-  const dragStartRef = useRef<{
-    clientX: number;
-    clientY: number;
-    hasModifier: boolean;
-  } | null>(null);
-  const hasDraggedRef = useRef(false);
-  const [selectionBox, setSelectionBox] = useState<{
-    left: number;
-    top: number;
-    width: number;
-    height: number;
-  } | null>(null);
-  const moviesRef = useRef(movies);
-  moviesRef.current = movies;
-  const activePageRef = useRef(activePage);
-  activePageRef.current = activePage;
-  const selectedMovieIdRef = useRef(selectedMovieId);
-  selectedMovieIdRef.current = selectedMovieId;
-  const gridColumnsRef = useRef(gridColumns);
-  gridColumnsRef.current = gridColumns;
-  const selectedIdSet = new Set(selectedIds);
-  const organizationPreview = buildOrganizationPreview(
-    organizationDraft,
-    selectedMovie
-  );
 
   useEffect(() => {
     if (!desktopApi) {
@@ -264,61 +227,6 @@ export function App() {
 
     void bootstrap();
   }, [desktopApi]);
-
-  useEffect(() => {
-    if (!desktopApi) {
-      return;
-    }
-
-    const unsubscribe = window.desktopApi.onScanProgress((progress) => {
-      setScanProgress(progress);
-
-      if (progress.stage === "preparing") {
-        setRecentProcessedFiles([]);
-        setLastScanSummary(null);
-        lastScanImportedRef.current = 0;
-      }
-
-      if (progress.currentFile) {
-        setRecentProcessedFiles((current) =>
-          [progress.currentFile as string, ...current.filter((file) => file !== progress.currentFile)].slice(
-            0,
-            8
-          )
-        );
-      }
-
-      // Real-time movie list refresh: whenever new movies are imported, refresh (throttled to every 3s)
-      const newImported = progress.imported ?? 0;
-      if (newImported > lastScanImportedRef.current) {
-        lastScanImportedRef.current = newImported;
-        if (scanRefreshTimerRef.current) clearTimeout(scanRefreshTimerRef.current);
-        scanRefreshTimerRef.current = setTimeout(() => {
-          void refreshMovies();
-        }, 3000);
-      }
-
-      // On scan end, do a final immediate refresh
-      if (progress.stage === "completed" || progress.stage === "cancelled") {
-        if (scanRefreshTimerRef.current) clearTimeout(scanRefreshTimerRef.current);
-        void refreshMovies();
-      }
-    });
-
-    return () => {
-      unsubscribe();
-    };
-  }, [desktopApi]);
-
-  useEffect(() => {
-    if (!desktopApi || !appState) {
-      return;
-    }
-
-    // Reset to page 0 whenever search or gentle-lock changes
-    setMovieLoadOffset(0);
-    void refreshMovies(deferredSearch);
-  }, [desktopApi, appState?.gentleUnlocked, deferredSearch]);
 
   // ── Keyboard shortcuts ───────────────────────────────────────────────────
   useEffect(() => {
@@ -474,77 +382,6 @@ export function App() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [desktopApi, appState, isScanning]);
 
-  useEffect(() => {
-    if (!desktopApi || isScanning) {
-      return;
-    }
-
-    const all = moviesRef.current;
-    if (all.length === 0) return;
-
-    const missingPosterIds = all
-      .filter((movie) => !movie.posterUrl && !posterWarmupRef.current.has(movie.id))
-      .map((movie) => movie.id);
-
-    if (missingPosterIds.length === 0) {
-      return;
-    }
-
-    for (const movieId of missingPosterIds) {
-      posterWarmupRef.current.add(movieId);
-    }
-
-    void desktopApi
-      .ensureMoviePosters(missingPosterIds)
-      .then(async (summary) => {
-        if (summary.updated > 0) {
-          await refreshPostersOnly();
-        }
-      })
-      .catch(() => undefined);
-  }, [desktopApi, isScanning]);
-
-  const actressDirectory= (() => {
-    const pool = allMoviesPool.length > 0 ? allMoviesPool : movies;
-    const filtered = actressModeFilter === "all"
-      ? pool
-      : pool.filter((m) => m.libraryMode === actressModeFilter);
-    const data = new Map<string, { count: number; posterUrl: string | null; movieIds: string[]; inferred: boolean; modes: Set<LibraryMode> }>();
-    for (const movie of filtered) {
-      const actresses =
-        movie.actresses.length > 0
-          ? movie.actresses
-          : (() => {
-              const inferred = inferActressFromPath(movie.sourcePath);
-              return inferred ? [inferred] : [];
-            })();
-      const inferred = movie.actresses.length === 0;
-      for (const actress of actresses) {
-        const entry = data.get(actress) ?? { count: 0, posterUrl: null, movieIds: [], inferred, modes: new Set() };
-        entry.count += 1;
-        entry.movieIds.push(movie.id);
-        entry.modes.add(movie.libraryMode);
-        const dedicatedPhoto = actressPhotos[actress] ?? null;
-        if (!entry.posterUrl) {
-          entry.posterUrl = dedicatedPhoto ?? movie.posterUrl ?? null;
-        } else if (dedicatedPhoto) {
-          entry.posterUrl = dedicatedPhoto;
-        }
-        data.set(actress, entry);
-      }
-    }
-    return Array.from(data.entries())
-      .map(([name, info]) => ({
-        name,
-        count: info.count,
-        posterUrl: actressPhotos[name] ?? info.posterUrl,
-        movieIds: info.movieIds,
-        inferred: info.inferred,
-        modes: Array.from(info.modes) as LibraryMode[]
-      }))
-      .sort((a, b) => b.count - a.count);
-  })();
-
   async function bootstrap(): Promise<void> {
     if (!desktopApi) return;
 
@@ -591,58 +428,6 @@ export function App() {
       player.setPlayerSettings(ps);
       player.setPlayerVolume(ps.defaultVolume);
     } catch { /* not critical */ }
-  }
-
-  async function refreshMovies(query?: string, append = false): Promise<void> {
-    if (!desktopApi) return;
-
-    const offset = append ? movieLoadOffset : 0;
-    const [nextMovies, total] = await Promise.all([
-      desktopApi.listMovies(query, PAGE_SIZE, offset),
-      append ? Promise.resolve(movieTotalCount) : desktopApi.countMovies(query)
-    ]);
-
-    startTransition(() => {
-      setMovies((prev) => (append ? [...prev, ...nextMovies] : nextMovies));
-      if (!append) {
-        setMovieTotalCount(total);
-        setMovieLoadOffset(nextMovies.length);
-      } else {
-        setMovieLoadOffset((prev) => prev + nextMovies.length);
-      }
-      if (!selectedMovieIdRef.current && nextMovies.length > 0) {
-        setSelectedMovieId(nextMovies[0].id);
-      }
-      if (!append && nextMovies.length === 0 && !isScanningRef.current) {
-        const libraryPages = new Set(["library", "search"]);
-        setActivePage((current) => (libraryPages.has(current) ? "home" : current));
-      }
-    });
-  }
-
-  async function loadMoreMovies(): Promise<void> {
-    if (!desktopApi) return;
-    await refreshMovies(deferredSearch, true);
-  }
-
-  async function refreshPostersOnly(): Promise<void> {
-    if (!desktopApi) {
-      return;
-    }
-
-    // Only fetch posters for movies currently in view (current page)
-    const movieIds = moviesRef.current.map((m) => m.id);
-    if (movieIds.length === 0) return;
-
-    const nextMovies = await desktopApi.listMovies(deferredSearch, movieIds.length, 0);
-    startTransition(() => {
-      setMovies((current) => {
-        const posterMap = new Map(nextMovies.map((m) => [m.id, m.posterUrl]));
-        return current.map((movie) =>
-          posterMap.has(movie.id) ? { ...movie, posterUrl: posterMap.get(movie.id) ?? null } : movie
-        );
-      });
-    });
   }
 
   async function autoResolveDuplicateGroups(
@@ -924,14 +709,6 @@ export function App() {
     setPinInput("");
   }
 
-  function toggleSelected(movieId: string): void {
-    setSelectedIds((current) =>
-      current.includes(movieId)
-        ? current.filter((id) => id !== movieId)
-        : [...current, movieId]
-    );
-  }
-
   function selectMissingPosterTitles(): void {
     const missingIds = movies.filter((movie) => !movie.posterUrl).map((movie) => movie.id);
     setSelectedIds(missingIds);
@@ -940,128 +717,6 @@ export function App() {
         ? `${missingIds.length} title${missingIds.length === 1 ? "" : "s"} without posters selected.`
         : "Every visible title already has a poster."
     );
-  }
-
-  function changeGridColumns(cols: number): void {
-    const clamped = Math.max(3, Math.min(8, cols));
-    setGridColumns(clamped);
-    localStorage.setItem("mla-grid-cols", String(clamped));
-  }
-
-  function changeActressGridCols(cols: number): void {
-    const clamped = Math.max(2, Math.min(9, cols));
-    setActressGridCols(clamped);
-    localStorage.setItem("mla-actress-cols", String(clamped));
-  }
-
-  // Drag-selection window listeners
-  useEffect(() => {
-    function onMouseMove(event: MouseEvent) {
-      if (!dragStartRef.current) return;
-
-      const start = dragStartRef.current;
-      const minX = Math.min(start.clientX, event.clientX);
-      const minY = Math.min(start.clientY, event.clientY);
-      const maxX = Math.max(start.clientX, event.clientX);
-      const maxY = Math.max(start.clientY, event.clientY);
-
-      if (maxX - minX < MIN_DRAG_THRESHOLD && maxY - minY < MIN_DRAG_THRESHOLD) return;
-
-      hasDraggedRef.current = true;
-      setSelectionBox({ left: minX, top: minY, width: maxX - minX, height: maxY - minY });
-
-      if (!gridRef.current) return;
-      const tiles = gridRef.current.querySelectorAll<HTMLElement>("[data-movie-id]");
-      const nextIds: string[] = [];
-      tiles.forEach((tile) => {
-        const rect = tile.getBoundingClientRect();
-        if (rect.left < maxX && rect.right > minX && rect.top < maxY && rect.bottom > minY) {
-          const movieId = tile.dataset.movieId;
-          if (movieId) nextIds.push(movieId);
-        }
-      });
-      setSelectedIds(nextIds);
-    }
-
-    function onMouseUp() {
-      if (dragStartRef.current && !hasDraggedRef.current && !dragStartRef.current.hasModifier) {
-        setSelectedIds([]);
-      }
-      dragStartRef.current = null;
-      hasDraggedRef.current = false;
-      setSelectionBox(null);
-    }
-
-    window.addEventListener("mousemove", onMouseMove);
-    window.addEventListener("mouseup", onMouseUp);
-    return () => {
-      window.removeEventListener("mousemove", onMouseMove);
-      window.removeEventListener("mouseup", onMouseUp);
-    };
-  }, []);
-
-  // Keyboard shortcuts
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      const focused = document.activeElement;
-      const isTyping =
-        focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement;
-      if (isTyping) return;
-
-      const onLibrary = activePageRef.current === "library";
-
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") {
-        if (onLibrary && moviesRef.current.length > 0) {
-          event.preventDefault();
-          setSelectedIds(moviesRef.current.map((m) => m.id));
-        }
-        return;
-      }
-
-      if (event.key === "Escape" && onLibrary) {
-        event.preventDefault();
-        setSelectedIds([]);
-        return;
-      }
-
-      if (onLibrary && ["ArrowUp", "ArrowDown"].includes(event.key)) {
-        event.preventDefault();
-      }
-    }
-
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
-
-  function handleGridMouseDown(event: React.MouseEvent<HTMLDivElement>): void {
-    const target = event.target as HTMLElement;
-    if (target.closest("button") || target.closest("label") || target.closest("input")) return;
-    event.preventDefault();
-    hasDraggedRef.current = false;
-    dragStartRef.current = {
-      clientX: event.clientX,
-      clientY: event.clientY,
-      hasModifier: event.shiftKey || event.ctrlKey || event.metaKey
-    };
-  }
-
-  function handleTileClick(movie: MovieRecord, event: React.MouseEvent): void {
-    if (event.ctrlKey || event.metaKey) {
-      toggleSelected(movie.id);
-      lastClickedIdRef.current = movie.id;
-    } else if (event.shiftKey && lastClickedIdRef.current) {
-      const lastIdx = moviesRef.current.findIndex((m) => m.id === lastClickedIdRef.current);
-      const thisIdx = moviesRef.current.findIndex((m) => m.id === movie.id);
-      if (lastIdx !== -1 && thisIdx !== -1) {
-        const [start, end] =
-          lastIdx < thisIdx ? [lastIdx, thisIdx] : [thisIdx, lastIdx];
-        const rangeIds = moviesRef.current.slice(start, end + 1).map((m) => m.id);
-        setSelectedIds((prev) => Array.from(new Set([...prev, ...rangeIds])));
-      }
-    } else {
-      setSelectedIds([movie.id]);
-      lastClickedIdRef.current = movie.id;
-    }
   }
 
   if (!desktopApi) {

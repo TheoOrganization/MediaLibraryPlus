@@ -106,33 +106,26 @@ There is no test suite — type-checking is the primary correctness tool.
 - `fileService.ts` — file system utilities (move, copy, long-path handling)
 - `libraryLayout.ts` — builds target paths from templates, writes `.nfo` files
 
-## In-Progress Work (unstaged changes)
-These files are currently modified and represent active development:
+## Key Implementation Details
 
 ### `app/services/libraryScanner.ts` + `app/main/main.ts`
-- **`registerLocalFiles()`** — new API to import existing video files into the library *in-place* (no move/copy), registered via `movies:addFiles` IPC handler
+- **`registerLocalFiles()`** — imports existing video files into the library *in-place* (no move/copy), registered via `movies:addFiles` IPC handler
 - `DEFAULT_SCAN_OPTIONS` exported from scanner and used as the default in `movies:scan`
-- `extractVideoIdCandidates` used (multi-candidate video ID extraction)
+- `extractVideoIdCandidates` used for multi-candidate video ID extraction
 
 ### `app/services/fileService.ts`
-- `moveFile()` now has **retry logic** (5× with 300 ms back-off) for `EBUSY`/`EPERM` on Windows
+- `moveFile()` has **retry logic** (5× with 300 ms back-off) for `EBUSY`/`EPERM` on Windows
 - Cross-device (`EXDEV`) and permission (`EPERM`/`EACCES`) errors fall back to copy+delete
-- `cleanupDirectory()` now ignores `Thumbs.db`, `desktop.ini`, `.DS_Store` before deciding to `rm -rf`
+- `cleanupDirectory()` ignores `Thumbs.db`, `desktop.ini`, `.DS_Store` before deciding to `rm -rf`
 - `moveMovieToMode()` wraps `moveFile()` with user-friendly error messages (EPERM, EACCES, ENOSPC)
 
 ### `app/database/database.ts`
-- Added **SQLite performance pragmas**: `synchronous = NORMAL`, `cache_size = 64 MB`, `temp_store = MEMORY`, `mmap_size = 256 MB`
-- Added **indexes** on `movies(library_mode, updated_at DESC)`, `movies(video_id)`, `subtitles(movie_id)`
-
-### `app/main/preload.ts` + `app/renderer/src/types.d.ts`
-- `scanLibraries()` signature changed from `(mode?: LibraryMode)` → `(options?: ScanAutomationOptions)`
-- `resolveDuplicate()` now returns `{ deleted, blocked }` and accepts `gentleUnlocked` flag
-- New APIs exposed: `actressSetPhoto`, `addVideoFiles`, `addSubtitleDir`, `removeSubtitleDir`, `scanSubtitleDirs`, `pickLibraryFolder`, `openFile`, `showInFolder`
-- `playerDownloadSubtitle` return type corrected to `string | null`; `playerSaveSettings` now returns `PlayerSettings`
+- **SQLite performance pragmas**: `synchronous = NORMAL`, `cache_size = 64 MB`, `temp_store = MEMORY`, `mmap_size = 256 MB`
+- **Indexes** on `movies(library_mode, updated_at DESC)`, `movies(video_id)`, `subtitles(movie_id)`
 
 ### `app/renderer/src/App.tsx`
 - **Player improvements**: fullscreen toggle, config panel (click-outside-to-close), volume/mute/rate synced imperatively to `<video>`, playback position memory (`rememberPosition`)
-- **Auto-resolve duplicates flow**: after scan, if `autoResolveDuplicates` is on, calls `resolveDuplicate` for each group silently and reports `blocked` count (gentle-library files that need unlock)
+- **Auto-resolve duplicates**: `autoResolveDuplicateGroups(groups, gentleUnlocked)` helper called by both `handleScanSaved` and `handleConfirmScanOptions`; reports `blocked` count for gentle-library files that need unlock
 - Subtitle scraping from **subtitlecat.com** — HTML-parsed rows with regex for download URLs, language, title
 
 ## UI Patterns
@@ -144,9 +137,12 @@ These files are currently modified and represent active development:
 - Drag threshold (`MIN_DRAG_THRESHOLD = 5px`) to distinguish click vs drag in the library grid
 - Player config panel uses `mousedown` outside-click detection anchored to `playerConfigRef`
 - IPC calls use `async/await` directly in event handlers; errors shown via `setStatusMessage`
+- Player subtitle state uses two paired variables: `playerSubTrackUrl` (blob URL) and `playerSubTrackLang` (BCP-47 code, e.g. `"en"`, `"ja"`); both are set together in `applySubtitle(content, lang)`
+- Shared async logic extracted into helper functions inside `App()` (e.g. `autoResolveDuplicateGroups`) rather than duplicated across handlers
 
 ## Notes
 - `ffmpeg-static` and `ffprobe-static` are unpacked from asar — paths must be resolved via `process.resourcesPath` in production.
 - The app targets **Windows only** (NSIS installer).
 - All renderer state lives in the single top-level `App()` component — `App.tsx` is intentionally large (~3000+ lines); component extraction is a future refactor.
 - `player:downloadSubtitle` handles both `file:` (local, read via `fs.readFileSync`) and `http(s):` (remote, fetched via Node `fetch`) — Node's `fetch` does **not** support the `file:` protocol.
+- `subtitle:scan` IPC handler is **async** — it uses `fs.promises.readdir` / `fs.promises.copyFile` / `fs.promises.unlink` to avoid blocking the main process on large subtitle directories.

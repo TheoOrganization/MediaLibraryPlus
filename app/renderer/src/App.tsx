@@ -19,6 +19,8 @@ import {
   DEFAULT_ORGANIZATION_SETTINGS,
   ORGANIZATION_TEMPLATE_TOKENS,
 } from "../../shared/organizationTemplates";
+import { AppSidebar } from "./components/AppSidebar";
+import { AppTopBar } from "./components/AppTopBar";
 import { ActressesPage } from "./components/ActressesPage";
 import { ContextMenu } from "./components/ContextMenu";
 import { HomePage } from "./components/HomePage";
@@ -36,6 +38,7 @@ import { useSettings } from "./hooks/useSettings";
 import { useScanProgress } from "./hooks/useScanProgress";
 import { useLibrary } from "./hooks/useLibrary";
 import { useSelection } from "./hooks/useSelection";
+import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import {
   buildOrganizationPreview,
   buildPosterBackfillMessage,
@@ -229,158 +232,28 @@ export function App() {
   }, [desktopApi]);
 
   // ── Keyboard shortcuts ───────────────────────────────────────────────────
-  useEffect(() => {
-    function handleKeyDown(e: KeyboardEvent): void {
-      // Ignore when typing in an input/textarea
-      const tag = (e.target as HTMLElement).tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-
-      // F5 or Ctrl+R → Scan saved folders
-      if (e.key === "F5" || (e.ctrlKey && e.key === "r")) {
-        e.preventDefault();
-        void handleScanSaved();
-        return;
-      }
-      // Ctrl+Shift+N → Scan new Normal folder
-      if (e.ctrlKey && e.shiftKey && e.key === "N") {
-        e.preventDefault();
-        openScanOptions("normal");
-        return;
-      }
-      // Ctrl+Shift+G → Scan new Gentle folder
-      if (e.ctrlKey && e.shiftKey && e.key === "G") {
-        e.preventDefault();
-        openScanOptions("gentle");
-        return;
-      }
-      // Escape → close modals / context menu
-      if (e.key === "Escape") {
-        setContextMenu(null);
-        setShowScanOptionsPrompt(false);
-        setShowPinPrompt(false);
-        setPlayerShowSubPanel(false);
-        setPlayerShowMovieList(false);
-        return;
-      }
-      // Number keys 1–5 → switch pages
-      if (!e.ctrlKey && !e.altKey && !e.shiftKey) {
-        const pageMap: Record<string, AppPage> = {
-          "1": "home", "2": "library", "3": "search",
-          "4": "actresses", "5": "player", "6": "settings"
-        };
-        if (pageMap[e.key]) {
-          setActivePage(pageMap[e.key]);
-          return;
-        }
-      }
-
-      // ── Player shortcuts (VLC-style) ─────────────────────────────────────
-      if (activePageRef.current === "player" && videoRef.current) {
-        const video = videoRef.current;
-
-        // Space → play/pause
-        if (e.key === " ") {
-          e.preventDefault();
-          if (video.paused) { void video.play(); setPlayerPlaying(true); }
-          else { video.pause(); setPlayerPlaying(false); }
-          return;
-        }
-        // M → mute toggle
-        if (e.key === "m" || e.key === "M") {
-          e.preventDefault();
-          const next = !video.muted;
-          video.muted = next;
-          setPlayerMuted(next);
-          return;
-        }
-        // F / F11 → fullscreen toggle
-        if (e.key === "f" || e.key === "F" || e.key === "F11") {
-          e.preventDefault();
-          if (document.fullscreenElement) void document.exitFullscreen();
-          else void (playerContainerRef.current ?? video).requestFullscreen?.();
-          return;
-        }
-        // Escape → exit fullscreen (if in fullscreen)
-        if (e.key === "Escape" && document.fullscreenElement) {
-          e.preventDefault();
-          void document.exitFullscreen();
-          return;
-        }
-        // Left/Right → seek (Ctrl: ±60s, Shift: ±3s, plain: ±10s)
-        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-          e.preventDefault();
-          const dir = e.key === "ArrowRight" ? 1 : -1;
-          const step = e.ctrlKey ? 60 : e.shiftKey ? 3 : 10;
-          video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + dir * step));
-          setPlayerCurrentTime(video.currentTime);
-          return;
-        }
-        // Up/Down → volume ±5%
-        if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-          e.preventDefault();
-          const next = Math.max(0, Math.min(1, Math.round((video.volume + (e.key === "ArrowUp" ? 0.05 : -0.05)) * 100) / 100));
-          video.volume = next;
-          video.muted = next === 0;
-          setPlayerVolume(next);
-          setPlayerMuted(next === 0);
-          return;
-        }
-        // [ → slower, ] → faster, = → normal speed
-        if (e.key === "[") {
-          e.preventDefault();
-          const next = Math.max(0.25, Math.round((video.playbackRate - 0.25) * 100) / 100);
-          video.playbackRate = next;
-          setPlayerRate(next);
-          return;
-        }
-        if (e.key === "]") {
-          e.preventDefault();
-          const next = Math.min(4, Math.round((video.playbackRate + 0.25) * 100) / 100);
-          video.playbackRate = next;
-          setPlayerRate(next);
-          return;
-        }
-        if (e.key === "=") {
-          e.preventDefault();
-          video.playbackRate = 1;
-          setPlayerRate(1);
-          return;
-        }
-        // S → stop (go to start + pause)
-        if (e.key === "s" || e.key === "S") {
-          e.preventDefault();
-          video.pause();
-          video.currentTime = 0;
-          setPlayerPlaying(false);
-          setPlayerCurrentTime(0);
-          return;
-        }
-        // E → step one frame forward (~1/25s)
-        if (e.key === "e" || e.key === "E") {
-          e.preventDefault();
-          video.pause();
-          setPlayerPlaying(false);
-          video.currentTime = Math.min(video.duration || 0, video.currentTime + 1 / 25);
-          setPlayerCurrentTime(video.currentTime);
-          return;
-        }
-        // N → next movie, P → previous movie
-        if (e.key === "n" || e.key === "N") {
-          e.preventDefault();
-          navigatePlaylist(1);
-          return;
-        }
-        if (e.key === "p" || e.key === "P") {
-          e.preventDefault();
-          navigatePlaylist(-1);
-          return;
-        }
-      }
-    }
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [desktopApi, appState, isScanning]);
+  useKeyboardShortcuts({
+    desktopApi,
+    appState,
+    isScanning,
+    activePageRef,
+    videoRef,
+    playerContainerRef,
+    setActivePage,
+    setContextMenu,
+    setShowScanOptionsPrompt,
+    setShowPinPrompt,
+    setPlayerShowSubPanel,
+    setPlayerShowMovieList,
+    setPlayerPlaying,
+    setPlayerMuted,
+    setPlayerVolume,
+    setPlayerRate,
+    setPlayerCurrentTime,
+    navigatePlaylist,
+    handleScanSaved: () => void handleScanSaved(),
+    openScanOptions,
+  });
 
   async function bootstrap(): Promise<void> {
     if (!desktopApi) return;
@@ -733,181 +606,45 @@ export function App() {
 
   return (
     <div className="app-shell">
-      <aside
-        className={sidebarCollapsed ? "sidebar collapsed" : "sidebar"}
-        style={sidebarCollapsed ? undefined : { width: sidebarWidth }}
-      >
-        <button
-          aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-          className="sidebar-toggle"
-          onClick={() => setSidebarCollapsed((v) => !v)}
-          type="button"
-        >
-          {sidebarCollapsed ? "›" : "‹"}
-        </button>
-        <div className="sidebar-inner">
-          <div>
-            <p className="eyebrow">Electron Desktop</p>
-            <h1>MLA+</h1>
-            <p className="sidebar-copy">
-              Local-first media management with Electron main process logic, React
-              renderer pages, SQLite storage, and room for FFmpeg automation.
-            </p>
-          </div>
-
-          <nav className="nav">
-            {pages.map((page) => {
-              const requiresLibrary = page.id === "library" || page.id === "search";
-              const isDisabled = requiresLibrary && movies.length === 0;
-              return (
-                <button
-                  key={page.id}
-                  className={page.id === activePage ? "nav-link active" : "nav-link"}
-                  onClick={() => { if (!isDisabled) { setActivePage(page.id); if (page.id !== "actresses") setSelectedActress(null); } }}
-                  disabled={isDisabled}
-                  title={isDisabled ? "Scan your library first to access this page" : undefined}
-                  type="button"
-                >
-                  {page.label}
-                </button>
-              );
-            })}
-          </nav>
-
-          <div className="sidebar-footer">
-            <button
-              className="ghost-button"
-              onClick={() => setShowPinPrompt(true)}
-              type="button"
-            >
-              Gentle vault
-            </button>
-            <div className="hotkey-legend">
-              <div className="hotkey-row"><kbd>F5</kbd><span>Scan saved folders</span></div>
-              <div className="hotkey-row"><kbd>Ctrl+⇧+N</kbd><span>Scan new Normal</span></div>
-              <div className="hotkey-row"><kbd>Ctrl+⇧+G</kbd><span>Scan new Gentle</span></div>
-              <div className="hotkey-row"><kbd>1–6</kbd><span>Switch page</span></div>
-              <div className="hotkey-row"><kbd>Esc</kbd><span>Close panel</span></div>
-              <div className="hotkey-row hotkey-section"><span>Player (VLC keys)</span></div>
-              <div className="hotkey-row"><kbd>Space</kbd><span>Play / Pause</span></div>
-              <div className="hotkey-row"><kbd>S</kbd><span>Stop</span></div>
-              <div className="hotkey-row"><kbd>← →</kbd><span>Seek ±10s</span></div>
-              <div className="hotkey-row"><kbd>⇧ ← →</kbd><span>Seek ±3s</span></div>
-              <div className="hotkey-row"><kbd>Ctrl ← →</kbd><span>Seek ±60s</span></div>
-              <div className="hotkey-row"><kbd>↑ ↓</kbd><span>Volume ±5%</span></div>
-              <div className="hotkey-row"><kbd>M</kbd><span>Mute</span></div>
-              <div className="hotkey-row"><kbd>[ ]</kbd><span>Speed ±0.25×</span></div>
-              <div className="hotkey-row"><kbd>=</kbd><span>Normal speed</span></div>
-              <div className="hotkey-row"><kbd>F / F11</kbd><span>Fullscreen</span></div>
-              <div className="hotkey-row"><kbd>E</kbd><span>Next frame</span></div>
-              <div className="hotkey-row"><kbd>N / P</kbd><span>Next / Prev movie</span></div>
-            </div>
-            <p className="status-note">{statusMessage}</p>
-          </div>
-        </div>
-      </aside>
-
-      <div
-        className={`sidebar-resize-handle${sidebarCollapsed ? " hidden" : ""}`}
-        onMouseDown={handleSidebarDragStart}
-        title="Drag to resize sidebar"
+      <AppSidebar
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
+        width={sidebarWidth}
+        onResizeStart={handleSidebarDragStart}
+        pages={pages}
+        activePage={activePage}
+        onNavigate={(page) => {
+          setActivePage(page);
+          if (page !== "actresses") setSelectedActress(null);
+        }}
+        movies={movies}
+        onShowPinPrompt={() => setShowPinPrompt(true)}
+        statusMessage={statusMessage}
       />
 
       <main className="content">
-        <header className="topbar">
-          <div>
-            <p className="eyebrow">Local only</p>
-            <h2>No external API server</h2>
-          </div>
-          <div className="topbar-actions">
-            <input
-              className="search-input"
-              placeholder="Search titles, video IDs, filenames, keywords..."
-              value={searchInput}
-              onChange={(event) => setSearchInput(event.target.value)}
-            />
-            <button
-              className="primary-button"
-              disabled={isScanning}
-              onClick={() => openScanOptions("normal")}
-              type="button"
-            >
-              {isScanning ? "Scanning..." : "Choose folder and import"}
-            </button>
-            <button
-              className="ghost-button"
-              disabled={isScanning}
-              onClick={async () => {
-                if (!desktopApi) return;
-                const result = await desktopApi.addVideoFiles();
-                if (result.added > 0) {
-                  await refreshMovies(deferredSearch);
-                  setStatusMessage(`Added ${result.added} video file${result.added !== 1 ? "s" : ""} to library.`);
-                } else if (result.skipped > 0) {
-                  setStatusMessage(`No new files added — ${result.skipped} file${result.skipped !== 1 ? "s were" : " was"} already in the library.`);
-                }
-              }}
-              title="Add individual video files without moving them"
-              type="button"
-            >
-              ➕ Add video files
-            </button>
-            {isScanning ? (
-              <button
-                className="scan-stop-btn"
-                onClick={() => void desktopApi?.cancelScan()}
-                title="Stop the running scan (Esc)"
-                type="button"
-              >
-                ⏹ Stop scan
-              </button>
-            ) : (
-              <button
-                className="ghost-button"
-                onClick={() => void handleScanSaved()}
-                title="Scan saved folders (F5)"
-                type="button"
-              >
-                ▶ Scan saved folders
-              </button>
-            )}
-          </div>
-        </header>
-
-        {scanProgress && (
-          <section className="panel scan-inline-summary">
-            <div className="scan-inline-row">
-              <span className={isScanning ? "monitor-status active" : "monitor-status"}>{scanStageLabel}</span>
-              <span>{scanProgress.imported} imported · {scanProgress.skipped} skipped · {scanProgress.totalFiles} total</span>
-              {scanProgress.currentFile && <code className="scan-inline-file">{scanProgress.currentFile}</code>}
-            </div>
-          </section>
-        )}
-
-        {lastScanSummary && lastScanSummary.invalidFiles.length > 0 && (
-          <section className="panel scan-report-panel">
-            <div className="scan-monitor-header">
-              <div>
-                <p className="eyebrow">Skipped file report</p>
-                <h3>Incomplete or corrupt videos were held back from the library.</h3>
-              </div>
-              <span className="monitor-status">
-                {lastScanSummary.invalidFiles.length} blocked
-              </span>
-            </div>
-            <div className="scan-report-grid">
-              {lastScanSummary.invalidFiles.map((item) => (
-                <article className="report-item" key={`${item.path}:${item.reason}`}>
-                  <span className={`report-pill ${item.status}`}>
-                    {getRejectedStatusLabel(item.status)}
-                  </span>
-                  <strong className="report-reason">{item.reason}</strong>
-                  <code>{item.path}</code>
-                </article>
-              ))}
-            </div>
-          </section>
-        )}
+        <AppTopBar
+          searchInput={searchInput}
+          onSearchChange={setSearchInput}
+          isScanning={isScanning}
+          onOpenScanOptions={openScanOptions}
+          onScanSaved={() => void handleScanSaved()}
+          onAddVideoFiles={async () => {
+            if (!desktopApi) return;
+            const result = await desktopApi.addVideoFiles();
+            if (result.added > 0) {
+              await refreshMovies(deferredSearch);
+              setStatusMessage(`Added ${result.added} video file${result.added !== 1 ? "s" : ""} to library.`);
+            } else if (result.skipped > 0) {
+              setStatusMessage(`No new files added — ${result.skipped} file${result.skipped !== 1 ? "s were" : " was"} already in the library.`);
+            }
+          }}
+          onCancelScan={() => void desktopApi?.cancelScan()}
+          scanProgress={scanProgress}
+          scanStageLabel={scanStageLabel}
+          lastScanSummaryInvalidFiles={lastScanSummary?.invalidFiles ?? []}
+          getRejectedStatusLabel={getRejectedStatusLabel}
+        />
 
         {activePage === "home" && (
           <HomePage movies={movies} appState={appState} />

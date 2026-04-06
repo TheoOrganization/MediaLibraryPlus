@@ -67,6 +67,7 @@ const defaultOrganizationDraft: OrganizationSettings = {
 const defaultScanOptions: ScanAutomationOptions = {
   importOnlyCompleteVideos: true,
   importBetterQuality: true,
+  autoResolveDuplicates: false,
   moveRename: false,
   copyToLibrary: false,
   scanAllSubfolders: true,
@@ -137,6 +138,7 @@ export function App() {
   const [playerDuration, setPlayerDuration] = useState(0);
   const [playerSubtitles, setPlayerSubtitles] = useState<OnlineSubtitleResult[]>([]);
   const [playerSubTrackUrl, setPlayerSubTrackUrl] = useState<string | null>(null);
+  const [playerSubTrackLang, setPlayerSubTrackLang] = useState<string>("und");
   const [playerSubLoading, setPlayerSubLoading] = useState(false);
   const [playerSubSearching, setPlayerSubSearching] = useState(false);
   const [playerShowSubPanel, setPlayerShowSubPanel] = useState(false);
@@ -151,6 +153,11 @@ export function App() {
   const [playerShowMovieList, setPlayerShowMovieList] = useState(false);
   const [playerHoveredMovieId, setPlayerHoveredMovieId] = useState<string | null>(null);
   const [playerRate, setPlayerRate] = useState(1);
+  const [playerShowConfig, setPlayerShowConfig] = useState(false);
+  const [playerIsFullscreen, setPlayerIsFullscreen] = useState(false);
+  const playerContainerRef = useRef<HTMLDivElement>(null);
+  const playerConfigRef = useRef<HTMLDivElement>(null);
+  const positionMemoryRef = useRef<Map<string, number>>(new Map());
   const selectedMovie = movies.find((movie) => movie.id === selectedMovieId) ?? null;
   const sortedMovies = useMemo(() => [...movies].sort((a, b) => {
     switch (sortMode) {
@@ -245,6 +252,8 @@ export function App() {
   playerMovieIdRef.current = playerMovieId;
   const allMoviesPoolRef = useRef<MovieRecord[]>([]);
   allMoviesPoolRef.current = allMoviesPool;
+  const playerSettingsRef = useRef(playerSettings);
+  playerSettingsRef.current = playerSettings;
   const selectedIdSet = new Set(selectedIds);
   const organizationPreview = buildOrganizationPreview(
     organizationDraft,
@@ -276,7 +285,7 @@ export function App() {
 
       if (progress.currentFile) {
         setRecentProcessedFiles((current) =>
-          [progress.currentFile, ...current.filter((file) => file !== progress.currentFile)].slice(
+          [progress.currentFile as string, ...current.filter((file) => file !== progress.currentFile)].slice(
             0,
             8
           )
@@ -384,7 +393,7 @@ export function App() {
         if (e.key === "f" || e.key === "F" || e.key === "F11") {
           e.preventDefault();
           if (document.fullscreenElement) void document.exitFullscreen();
-          else void video.requestFullscreen?.();
+          else void (playerContainerRef.current ?? video).requestFullscreen?.();
           return;
         }
         // Escape → exit fullscreen (if in fullscreen)
@@ -516,6 +525,48 @@ export function App() {
     const t = setTimeout(enable, 300);
     return () => clearTimeout(t);
   }, [playerSubTrackUrl]);
+
+  // Revoke previous blob URL when subtitle track changes to avoid memory leaks
+  useEffect(() => {
+    return () => {
+      if (playerSubTrackUrl) URL.revokeObjectURL(playerSubTrackUrl);
+    };
+  }, [playerSubTrackUrl]);
+
+  // Sync volume & mute to video imperatively (React doesn't support `volume` as a prop)
+  useEffect(() => {
+    if (!videoRef.current) return;
+    videoRef.current.volume = playerVolume;
+    videoRef.current.muted = playerMuted;
+  }, [playerVolume, playerMuted]);
+
+  // Sync playback rate to video element
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.playbackRate = playerRate;
+  }, [playerRate]);
+
+  // Track OS-level fullscreen changes (e.g. Esc key)
+  useEffect(() => {
+    const handler = () => setPlayerIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", handler);
+    return () => document.removeEventListener("fullscreenchange", handler);
+  }, []);
+
+  // Close player config panel when clicking outside both the panel and ⚙ button
+  useEffect(() => {
+    if (!playerShowConfig) return;
+    function handleClickOutside(e: MouseEvent): void {
+      const target = e.target as Node;
+      const insideBtn = playerConfigRef.current?.contains(target);
+      const insidePanel = (target as Element).closest?.(".player-config-panel");
+      if (!insideBtn && !insidePanel) {
+        setPlayerShowConfig(false);
+      }
+    }
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, [playerShowConfig]);
+
   function inferActressFromPath(sourcePath: string): string | null {
     const parts = sourcePath.replace(/\\/g, "/").split("/").filter(Boolean);
     if (parts.length < 2) return null;
@@ -640,9 +691,14 @@ export function App() {
 
   async function loadMovieIntoPlayer(movie: MovieRecord): Promise<void> {
     if (!desktopApi) return;
+    // Save current position before switching movies
+    if (playerMovieIdRef.current && playerSettingsRef.current.rememberPosition && videoRef.current) {
+      const t = videoRef.current.currentTime;
+      if (t > 5) positionMemoryRef.current.set(playerMovieIdRef.current, t);
+    }
     setPlayerMovieId(movie.id);
     setPlayerSubTrackUrl(null);
-    setPlayerSubtitles([]);
+    setPlayerSubTrackLang("und");
     setPlayerSubLangFilter("all");
     setPlayerSubTargetLang("en");
     setPlayerSubDownloadingId(null);
@@ -657,15 +713,16 @@ export function App() {
       const localSub = movie.subtitles[0];
       try {
         const content = await desktopApi.playerDownloadSubtitle(`file:///${localSub.path.replace(/\\/g, "/")}`);
-        if (content) applySubtitle(content);
+        if (content) applySubtitle(content, localSub.language || "und");
       } catch { /* ignore */ }
     }
   }
 
-  function applySubtitle(srtContent: string): void {
+  function applySubtitle(srtContent: string, lang = "und"): void {
     const vtt = srtToVtt(srtContent);
     const blob = new Blob([vtt], { type: "text/vtt" });
     const url = URL.createObjectURL(blob);
+    setPlayerSubTrackLang(lang);
     setPlayerSubTrackUrl(url);
   }
 
@@ -676,7 +733,7 @@ export function App() {
     try {
       const content = await desktopApi.playerDownloadSubtitle(sub.downloadUrl);
       if (content) {
-        applySubtitle(content);
+        applySubtitle(content, sub.languageCode || "und");
         setPlayerShowSubPanel(false);
       }
     } catch { /* ignore */ }
@@ -730,10 +787,25 @@ export function App() {
       setMovies((current) => {
         const posterMap = new Map(nextMovies.map((m) => [m.id, m.posterUrl]));
         return current.map((movie) =>
-          posterMap.has(movie.id) ? { ...movie, posterUrl: posterMap.get(movie.id) } : movie
+          posterMap.has(movie.id) ? { ...movie, posterUrl: posterMap.get(movie.id) ?? null } : movie
         );
       });
     });
+  }
+
+  async function autoResolveDuplicateGroups(
+    groups: DuplicateGroup[],
+    gentleUnlocked: boolean
+  ): Promise<number> {
+    if (!desktopApi) return 0;
+    let blocked = 0;
+    for (const g of groups) {
+      const keepPath = g.files.find((f) => f.autoSelected)?.path ?? g.files[0].path;
+      const deletePaths = g.files.map((f) => f.path).filter((p) => p !== keepPath);
+      const result = await desktopApi.resolveDuplicate(keepPath, deletePaths, gentleUnlocked);
+      blocked += result.blocked;
+    }
+    return blocked;
   }
 
   async function handleScanSaved(): Promise<void> {
@@ -755,15 +827,20 @@ export function App() {
     setLastScanSummary(null);
 
     try {
-      const summary = await desktopApi.scanLibraries();
+      const summary = await desktopApi.scanLibraries(scanOptionsDraft);
       setLastScanSummary(summary);
+      let autoResolveBlocked = 0;
       if (summary.duplicateGroups.length > 0) {
-        const selections: Record<string, string> = {};
-        for (const g of summary.duplicateGroups) {
-          selections[g.key] = g.files[0].path;
+        if (scanOptionsDraft.autoResolveDuplicates) {
+          autoResolveBlocked = await autoResolveDuplicateGroups(summary.duplicateGroups, appState?.gentleUnlocked ?? false);
+        } else {
+          const selections: Record<string, string> = {};
+          for (const g of summary.duplicateGroups) {
+            selections[g.key] = g.files[0].path;
+          }
+          setDuplicateGroups(summary.duplicateGroups);
+          setDuplicateSelections(selections);
         }
-        setDuplicateGroups(summary.duplicateGroups);
-        setDuplicateSelections(selections);
       }
       const nextState = await desktopApi.getAppState();
       setAppState(nextState);
@@ -771,7 +848,10 @@ export function App() {
       setOrganizationDraft(nextState.organizationSettings);
 
       await refreshMovies(deferredSearch);
-      setStatusMessage(buildScanStatusMessage(summary));
+      const blockedNote = autoResolveBlocked > 0
+        ? ` · ${autoResolveBlocked} gentle-library duplicate(s) kept on disk (unlock to delete).`
+        : "";
+      setStatusMessage(buildScanStatusMessage(summary) + blockedNote);
     } catch (error) {
       setStatusMessage(
         error instanceof Error ? error.message : "The scan failed unexpectedly."
@@ -812,13 +892,18 @@ export function App() {
     try {
       const summary = await desktopApi.pickScanFolder(scanOptionsDraft);
       setLastScanSummary(summary);
+      let autoResolveBlocked = 0;
       if (summary.duplicateGroups.length > 0) {
-        const selections: Record<string, string> = {};
-        for (const g of summary.duplicateGroups) {
-          selections[g.key] = g.files[0].path;
+        if (scanOptionsDraft.autoResolveDuplicates) {
+          autoResolveBlocked = await autoResolveDuplicateGroups(summary.duplicateGroups, appState?.gentleUnlocked ?? false);
+        } else {
+          const selections: Record<string, string> = {};
+          for (const g of summary.duplicateGroups) {
+            selections[g.key] = g.files[0].path;
+          }
+          setDuplicateGroups(summary.duplicateGroups);
+          setDuplicateSelections(selections);
         }
-        setDuplicateGroups(summary.duplicateGroups);
-        setDuplicateSelections(selections);
       }
       const nextState = await desktopApi.getAppState();
       setAppState(nextState);
@@ -826,7 +911,10 @@ export function App() {
       setOrganizationDraft(nextState.organizationSettings);
 
       await refreshMovies(deferredSearch);
-      setStatusMessage(buildScanStatusMessage(summary));
+      const blockedNote = autoResolveBlocked > 0
+        ? ` · ${autoResolveBlocked} gentle-library duplicate(s) kept on disk (unlock to delete).`
+        : "";
+      setStatusMessage(buildScanStatusMessage(summary) + blockedNote);
     } catch (error) {
       setStatusMessage(
         error instanceof Error ? error.message : "The scan failed unexpectedly."
@@ -873,7 +961,9 @@ export function App() {
         DEFAULT_ORGANIZATION_SETTINGS.gentlePathTemplate,
       fileNameTemplate:
         organizationDraft.fileNameTemplate.trim() ||
-        DEFAULT_ORGANIZATION_SETTINGS.fileNameTemplate
+        DEFAULT_ORGANIZATION_SETTINGS.fileNameTemplate,
+      normalLibraryPath: organizationDraft.normalLibraryPath,
+      gentleLibraryPath: organizationDraft.gentleLibraryPath
     };
 
     const nextState = await desktopApi.saveOrganizationSettings(normalized);
@@ -1256,6 +1346,24 @@ export function App() {
             >
               {isScanning ? "Scanning..." : "Choose folder and import"}
             </button>
+            <button
+              className="ghost-button"
+              disabled={isScanning}
+              onClick={async () => {
+                if (!desktopApi) return;
+                const result = await desktopApi.addVideoFiles();
+                if (result.added > 0) {
+                  await refreshMovies(deferredSearch);
+                  setStatusMessage(`Added ${result.added} video file${result.added !== 1 ? "s" : ""} to library.`);
+                } else if (result.skipped > 0) {
+                  setStatusMessage(`No new files added — ${result.skipped} file${result.skipped !== 1 ? "s were" : " was"} already in the library.`);
+                }
+              }}
+              title="Add individual video files without moving them"
+              type="button"
+            >
+              ➕ Add video files
+            </button>
             {isScanning ? (
               <button
                 className="scan-stop-btn"
@@ -1551,6 +1659,11 @@ export function App() {
                       {movie.videoId ? `${movie.videoId} - ` : ""}
                       {movie.libraryMode} - {movie.sourcePath}
                     </span>
+                    {movie.subtitles.length > 0 && (
+                      <span className="subtitle-badge">
+                        💬 {movie.subtitles.length} sub{movie.subtitles.length !== 1 ? "s" : ""}
+                      </span>
+                    )}
                   </button>
                 ))}
               </div>
@@ -1563,7 +1676,7 @@ export function App() {
             ? actressDirectory.find((a) => a.name === selectedActress)
             : null;
           const actressMovies = activeActressEntry
-            ? movies.filter((m) => activeActressEntry.movieIds.includes(m.id))
+            ? (allMoviesPool.length > 0 ? allMoviesPool : movies).filter((m) => activeActressEntry.movieIds.includes(m.id))
             : [];
 
           if (selectedActress && activeActressEntry) {
@@ -1580,7 +1693,7 @@ export function App() {
                       >
                         ← Back
                       </button>
-                      <div className="actress-avatar" style={{ width: 64, height: 64, flexShrink: 0 }}>
+                      <div className="actress-avatar" style={{ width: 64, height: 64, flexShrink: 0, position: "relative" }}>
                         {activeActressEntry.posterUrl ? (
                           <img
                             alt={activeActressEntry.name}
@@ -1756,7 +1869,7 @@ export function App() {
           const playerMovie = movies.find((m) => m.id === playerMovieId) ?? null;
           const allPlayerMovies = allMoviesPool.length > 0 ? allMoviesPool : movies;
           return (
-            <section className="page player-page">
+            <section className="page player-page" ref={playerContainerRef}>
               {/* Top bar: now-playing title + actions */}
               <div className="player-topbar">
                 <div className="player-now-playing">
@@ -1832,11 +1945,27 @@ export function App() {
                       ref={videoRef}
                       className="player-video"
                       src={playerFileUrl}
-                      volume={playerVolume}
                       muted={playerMuted}
+                      onPlay={() => setPlayerPlaying(true)}
+                      onPause={() => setPlayerPlaying(false)}
                       onTimeUpdate={() => setPlayerCurrentTime(videoRef.current?.currentTime ?? 0)}
                       onDurationChange={() => setPlayerDuration(videoRef.current?.duration ?? 0)}
-                      onEnded={() => setPlayerPlaying(false)}
+                      onLoadedMetadata={() => {
+                        if (!videoRef.current) return;
+                        if (playerSettingsRef.current.rememberPosition) {
+                          const saved = positionMemoryRef.current.get(playerMovieId ?? "");
+                          if (saved && saved > 5) videoRef.current.currentTime = saved;
+                        }
+                        void videoRef.current.play().catch(() => {});
+                      }}
+                      onEnded={() => {
+                        setPlayerPlaying(false);
+                        if (playerSettingsRef.current.autoPlayNext) {
+                          const pool = allMoviesPoolRef.current.length > 0 ? allMoviesPoolRef.current : moviesRef.current;
+                          const idx = pool.findIndex((m) => m.id === playerMovieIdRef.current);
+                          if (idx >= 0 && idx < pool.length - 1) void loadMovieIntoPlayer(pool[idx + 1]);
+                        }
+                      }}
                       style={{ "--sub-size": `${playerSettings.subtitleFontSize}px`, "--sub-color": playerSettings.subtitleColor } as React.CSSProperties}
                     >
                       {playerSubTrackUrl && (
@@ -1844,7 +1973,7 @@ export function App() {
                           key={playerSubTrackUrl}
                           kind="subtitles"
                           src={playerSubTrackUrl}
-                          srcLang="ja"
+                          srcLang={playerSubTrackLang}
                           label="Subtitle"
                           default
                         />
@@ -1859,6 +1988,61 @@ export function App() {
 
                 {/* Controls */}
                 <div className="player-controls" onClick={(e) => e.stopPropagation()}>
+                  {/* Config popover — ref container for click-outside close */}
+                  {playerShowConfig && (
+                    <div className="player-config-panel">
+                      <div className="player-config-section">
+                        <label>Speed</label>
+                        <div className="player-speed-grid">
+                          {[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3].map((s) => (
+                            <button
+                              key={s}
+                              className={`player-speed-item${playerRate === s ? " active" : ""}`}
+                              onClick={() => { setPlayerRate(s); if (videoRef.current) videoRef.current.playbackRate = s; }}
+                              type="button"
+                            >{s}×</button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="player-config-section">
+                        <label>Subtitle size: {playerSettings.subtitleFontSize}px</label>
+                        <input type="range" min={12} max={48}
+                          value={playerSettings.subtitleFontSize}
+                          onChange={(e) => setPlayerSettings((s) => ({ ...s, subtitleFontSize: Number(e.target.value) }))}
+                        />
+                      </div>
+                      <div className="player-config-section">
+                        <label>Subtitle color</label>
+                        <input type="color" value={playerSettings.subtitleColor}
+                          onChange={(e) => setPlayerSettings((s) => ({ ...s, subtitleColor: e.target.value }))}
+                        />
+                      </div>
+                      <div className="player-config-section player-config-row">
+                        <label>Auto-play next</label>
+                        <input type="checkbox" checked={playerSettings.autoPlayNext}
+                          onChange={(e) => setPlayerSettings((s) => ({ ...s, autoPlayNext: e.target.checked }))}
+                        />
+                      </div>
+                      <div className="player-config-section player-config-row">
+                        <label>Remember position</label>
+                        <input type="checkbox" checked={playerSettings.rememberPosition}
+                          onChange={(e) => setPlayerSettings((s) => ({ ...s, rememberPosition: e.target.checked }))}
+                        />
+                      </div>
+                      <div className="player-config-section">
+                        <button className="player-btn" type="button" style={{ width: "100%" }}
+                          onClick={async () => {
+                            if (desktopApi) {
+                              await desktopApi.playerSaveSettings(playerSettings);
+                              setPlayerVolume(playerSettings.defaultVolume);
+                              setPlayerShowConfig(false);
+                            }
+                          }}>
+                          Save settings
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   {/* Seek bar */}
                   <input
                     className="player-seek"
@@ -1875,31 +2059,40 @@ export function App() {
                   />
                   <div className="player-controls-row">
                     <div className="player-controls-left">
-                      {/* Prev */}
-                      <button className="player-btn" title="Previous" type="button" onClick={() => {
+                      <button className="player-btn" title="Previous (P)" type="button" onClick={() => {
                         const idx = allPlayerMovies.findIndex((m) => m.id === playerMovieId);
                         if (idx > 0) void loadMovieIntoPlayer(allPlayerMovies[idx - 1]);
                       }}>⏮</button>
-                      {/* Play/Pause */}
-                      <button className="player-btn player-btn-main" type="button" onClick={() => {
+                      <button className="player-btn" title="Seek -10s (←)" type="button" onClick={() => {
                         if (!videoRef.current) return;
-                        if (playerPlaying) { videoRef.current.pause(); setPlayerPlaying(false); }
-                        else { void videoRef.current.play(); setPlayerPlaying(true); }
+                        videoRef.current.currentTime = Math.max(0, videoRef.current.currentTime - 10);
+                        setPlayerCurrentTime(videoRef.current.currentTime);
+                      }}>⏪</button>
+                      <button className="player-btn player-btn-main" type="button" title="Play / Pause (Space)" onClick={() => {
+                        if (!videoRef.current) return;
+                        if (playerPlaying) { videoRef.current.pause(); }
+                        else { void videoRef.current.play(); }
                       }}>
                         {playerPlaying ? "⏸" : "▶"}
                       </button>
-                      {/* Next */}
-                      <button className="player-btn" title="Next" type="button" onClick={() => {
+                      <button className="player-btn" title="Seek +10s (→)" type="button" onClick={() => {
+                        if (!videoRef.current) return;
+                        videoRef.current.currentTime = Math.min(videoRef.current.duration || 0, videoRef.current.currentTime + 10);
+                        setPlayerCurrentTime(videoRef.current.currentTime);
+                      }}>⏩</button>
+                      <button className="player-btn" title="Next (N)" type="button" onClick={() => {
                         const idx = allPlayerMovies.findIndex((m) => m.id === playerMovieId);
                         if (idx < allPlayerMovies.length - 1) void loadMovieIntoPlayer(allPlayerMovies[idx + 1]);
                       }}>⏭</button>
-                      {/* Time */}
                       <span className="player-time">{formatTime(playerCurrentTime)} / {formatTime(playerDuration)}</span>
                     </div>
                     <div className="player-controls-right">
-                      {/* Volume */}
-                      <button className="player-btn" onClick={() => setPlayerMuted((v) => { if (videoRef.current) videoRef.current.muted = !v; return !v; })} type="button">
-                        {playerMuted ? "🔇" : playerVolume > 0.5 ? "🔊" : "🔉"}
+                      <button className="player-btn" title="Mute (M)" onClick={() => {
+                        const next = !playerMuted;
+                        setPlayerMuted(next);
+                        if (videoRef.current) videoRef.current.muted = next;
+                      }} type="button">
+                        {playerMuted || playerVolume === 0 ? "🔇" : playerVolume > 0.5 ? "🔊" : "🔉"}
                       </button>
                       <input
                         className="player-volume"
@@ -1912,27 +2105,39 @@ export function App() {
                           if (videoRef.current) { videoRef.current.volume = v; videoRef.current.muted = v === 0; }
                         }}
                       />
-                      {/* Speed indicator / reset */}
                       <button
                         className="player-btn"
-                        title="Playback speed ([ slower  ] faster  = normal)"
+                        title="Speed — click to cycle  [ slower  ] faster  = normal"
                         type="button"
-                        onClick={() => { if (videoRef.current) videoRef.current.playbackRate = 1; setPlayerRate(1); }}
+                        onClick={() => {
+                          const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3];
+                          const next = speeds[(speeds.indexOf(playerRate) + 1) % speeds.length];
+                          setPlayerRate(next);
+                        }}
                       >
-                        {playerRate === 1 ? "1×" : `${playerRate}×`}
+                        {playerRate}×
                       </button>
-                      {/* Subtitle toggle */}
                       <button
                         className={`player-btn${playerSubTrackUrl ? " active" : ""}`}
                         onClick={() => { if (playerSubTrackUrl) setPlayerSubTrackUrl(null); else setPlayerShowSubPanel(true); }}
-                        title="Toggle subtitles"
+                        title="Subtitles (CC)"
                         type="button"
                       >CC</button>
-                      {/* Fullscreen */}
-                      <button className="player-btn" title="Fullscreen" type="button"
-                        onClick={() => { void videoRef.current?.requestFullscreen?.(); }}>
-                        ⛶
+                      <button className="player-btn" title="Fullscreen (F)" type="button"
+                        onClick={() => {
+                          if (document.fullscreenElement) void document.exitFullscreen();
+                          else void (playerContainerRef.current ?? videoRef.current)?.requestFullscreen?.();
+                        }}>
+                        {playerIsFullscreen ? "⊡" : "⛶"}
                       </button>
+                      <div ref={playerConfigRef} style={{ position: "relative", display: "inline-block" }}>
+                        <button
+                          className={`player-btn${playerShowConfig ? " active" : ""}`}
+                          title="Player settings"
+                          type="button"
+                          onClick={() => setPlayerShowConfig((v) => !v)}
+                        >⚙</button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1958,7 +2163,7 @@ export function App() {
                         onClick={async () => {
                           if (!desktopApi) return;
                           const content = await desktopApi.playerDownloadSubtitle(`file:///${sub.path.replace(/\\/g, "/")}`);
-                          if (content) { applySubtitle(content); setPlayerShowSubPanel(false); }
+                          if (content) { applySubtitle(content, sub.language || "und"); setPlayerShowSubPanel(false); }
                         }}>
                         📄 {sub.language || sub.path.split(/[\\/]/).pop()}
                       </button>
@@ -2187,7 +2392,9 @@ export function App() {
                         applyOrganizationPreset({
                           normalPathTemplate: "{dvdId} {title}",
                           gentlePathTemplate: "{studio}/{actress}/{dvdId} {title}",
-                          fileNameTemplate: "{dvdId} {title}"
+                          fileNameTemplate: "{dvdId} {title}",
+                          normalLibraryPath: organizationDraft.normalLibraryPath,
+                          gentleLibraryPath: organizationDraft.gentleLibraryPath
                         })
                       }
                       type="button"
@@ -2595,53 +2802,12 @@ export function App() {
               </div>
             </div>
 
-            {/* ── SECTION 2: After-scan action ── */}
+            {/* ── SECTION 2: File handling ── */}
             <div className="scan-section">
-              <p className="scan-section-label">⚡ Action after scan</p>
-              <div className="scan-actions-group">
-                <label className="scan-action-radio">
-                  <input
-                    checked={!scanOptionsDraft.moveRename && !scanOptionsDraft.copyToLibrary}
-                    name="postScanAction"
-                    onChange={() =>
-                      setScanOptionsDraft((c) => ({ ...c, moveRename: false, copyToLibrary: false }))
-                    }
-                    type="radio"
-                  />
-                  <span>
-                    <strong>📂 Just import</strong>
-                    <small>Add found files to library. Files stay where they are.</small>
-                  </span>
-                </label>
-                <label className="scan-action-radio">
-                  <input
-                    checked={scanOptionsDraft.copyToLibrary}
-                    name="postScanAction"
-                    onChange={() =>
-                      setScanOptionsDraft((c) => ({ ...c, moveRename: false, copyToLibrary: true }))
-                    }
-                    type="radio"
-                  />
-                  <span>
-                    <strong>📋 Copy to library folder</strong>
-                    <small>Copy files into the library path. Originals kept.</small>
-                  </span>
-                </label>
-                <label className="scan-action-radio">
-                  <input
-                    checked={scanOptionsDraft.moveRename}
-                    name="postScanAction"
-                    onChange={() =>
-                      setScanOptionsDraft((c) => ({ ...c, moveRename: true, copyToLibrary: false }))
-                    }
-                    type="radio"
-                  />
-                  <span>
-                    <strong>📦 Move to library folder</strong>
-                    <small className="warning-text">⚠️ Files will be physically moved from their original location.</small>
-                  </span>
-                </label>
-              </div>
+              <p className="scan-section-label">📂 File handling</p>
+              <p className="subtle" style={{ margin: "0.25rem 0 0" }}>
+                Files stay exactly where they are. MLA+ only registers their location — nothing is moved or copied during a scan.
+              </p>
             </div>
 
             {/* ── SECTION 3: Scan options ── */}
@@ -2673,6 +2839,19 @@ export function App() {
                     type="checkbox"
                   />
                   <span>Import better quality</span>
+                </label>
+                <label className="toggle-field">
+                  <input
+                    checked={scanOptionsDraft.autoResolveDuplicates}
+                    onChange={(event) =>
+                      setScanOptionsDraft((current) => ({
+                        ...current,
+                        autoResolveDuplicates: event.target.checked
+                      }))
+                    }
+                    type="checkbox"
+                  />
+                  <span>Auto-resolve duplicates (keep best, delete rest)</span>
                 </label>
                 <label className="toggle-field">
                   <input
@@ -3020,7 +3199,8 @@ export function App() {
                       if (!desktopApi) return;
                       const keepPath = duplicateSelections[group.key] ?? group.files[0].path;
                       const deletePaths = group.files.map((f) => f.path).filter((p) => p !== keepPath);
-                      await desktopApi.resolveDuplicate(keepPath, deletePaths);
+                      const result = await desktopApi.resolveDuplicate(keepPath, deletePaths, appState?.gentleUnlocked);
+                      if (result.blocked > 0) setStatusMessage(`${result.blocked} gentle-library file(s) removed from library but not deleted (unlock to delete).`);
                       setDuplicateGroups((prev) => prev.filter((g) => g.key !== group.key));
                     }}
                     type="button"
@@ -3036,11 +3216,14 @@ export function App() {
                   className="primary-button"
                   onClick={async () => {
                     if (!desktopApi) return;
+                    let totalBlocked = 0;
                     for (const group of duplicateGroups) {
                       const keepPath = duplicateSelections[group.key] ?? group.files[0].path;
                       const deletePaths = group.files.map((f) => f.path).filter((p) => p !== keepPath);
-                      await desktopApi.resolveDuplicate(keepPath, deletePaths);
+                      const result = await desktopApi.resolveDuplicate(keepPath, deletePaths, appState?.gentleUnlocked);
+                      totalBlocked += result.blocked;
                     }
+                    if (totalBlocked > 0) setStatusMessage(`${totalBlocked} gentle-library file(s) removed from library but not deleted (unlock to delete).`);
                     setDuplicateGroups([]);
                   }}
                   type="button"

@@ -39,8 +39,8 @@ const api = {
     ipcRenderer.invoke("movies:refreshPosters", movieIds),
   backfillMissingPosters: (): Promise<PosterBackfillSummary> =>
     ipcRenderer.invoke("movies:backfillPosters"),
-  scanLibraries: (mode?: LibraryMode): Promise<ScanSummary> =>
-    ipcRenderer.invoke("movies:scan", mode),
+  scanLibraries: (options?: ScanAutomationOptions): Promise<ScanSummary> =>
+    ipcRenderer.invoke("movies:scan", options),
   cancelScan: (): Promise<void> =>
     ipcRenderer.invoke("scan:cancel"),
   addLibraryRoot: (mode: LibraryMode): Promise<AppShellState> =>
@@ -76,14 +76,18 @@ const api = {
       ipcRenderer.removeListener("scan:progress", listener);
     };
   },
-  resolveDuplicate: (keepPath: string, deletePaths: string[]): Promise<void> =>
-    ipcRenderer.invoke("duplicates:resolve", keepPath, deletePaths),
+  resolveDuplicate: (keepPath: string, deletePaths: string[], gentleUnlocked?: boolean): Promise<{ deleted: number; blocked: number }> =>
+    ipcRenderer.invoke("duplicates:resolve", keepPath, deletePaths, gentleUnlocked),
+  actressSetPhoto: (name: string): Promise<Record<string, string>> =>
+    ipcRenderer.invoke("actress:setPhoto", name),
   addSubtitleDir: (): Promise<AppShellState> =>
     ipcRenderer.invoke("subtitle:addDir"),
   removeSubtitleDir: (dir: string): Promise<AppShellState> =>
     ipcRenderer.invoke("subtitle:removeDir", dir),
   scanSubtitleDirs: (): Promise<SubtitleScanResult> =>
     ipcRenderer.invoke("subtitle:scan"),
+  addVideoFiles: (): Promise<{ added: number; skipped: number }> =>
+    ipcRenderer.invoke("movies:addFiles"),
 };
 
 contextBridge.exposeInMainWorld("desktopApi", api);

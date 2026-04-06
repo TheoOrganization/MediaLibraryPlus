@@ -149,6 +149,7 @@ export interface OrganizationSettings {
 export interface ScanAutomationOptions {
   importOnlyCompleteVideos: boolean;
   importBetterQuality: boolean;
+  autoResolveDuplicates: boolean;
   moveRename: boolean;
   copyToLibrary: boolean;
   scanAllSubfolders: boolean;

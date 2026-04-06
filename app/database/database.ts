@@ -75,6 +75,10 @@ export class DatabaseClient {
   constructor(dbPath: string) {
     this.db = new Database(dbPath);
     this.db.pragma("journal_mode = WAL");
+    this.db.pragma("synchronous = NORMAL");    // safe with WAL, much faster than FULL
+    this.db.pragma("cache_size = -65536");     // 64 MB page cache
+    this.db.pragma("temp_store = MEMORY");     // temp tables stay in RAM
+    this.db.pragma("mmap_size = 268435456");   // 256 MB memory-mapped I/O
     this.migrate();
   }
 
@@ -582,6 +586,16 @@ export class DatabaseClient {
       "ALTER TABLE movies ADD COLUMN poster_source TEXT NOT NULL DEFAULT 'none'"
     );
     this.ensureColumn("movies", "video_id", "ALTER TABLE movies ADD COLUMN video_id TEXT");
+
+    // Performance indexes — created once, silently skipped if they already exist
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_movies_mode_updated
+        ON movies(library_mode, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_movies_video_id
+        ON movies(video_id);
+      CREATE INDEX IF NOT EXISTS idx_subtitles_movie_id
+        ON subtitles(movie_id);
+    `);
 
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS actress_photos (

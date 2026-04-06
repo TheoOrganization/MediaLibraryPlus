@@ -74,6 +74,7 @@ type ValidationResult =
 export const DEFAULT_SCAN_OPTIONS: ScanAutomationOptions = {
   importOnlyCompleteVideos: true,
   importBetterQuality: true,
+  autoResolveDuplicates: false,
   moveRename: false,
   copyToLibrary: false,
   scanAllSubfolders: true,
@@ -827,6 +828,64 @@ async function resolveOnlineImportMetadata(
   }
 }
 
+/**
+ * Register existing local video files into the library without moving or copying them.
+ * Files stay exactly where they are on disk — only their path is recorded in the DB.
+ */
+export async function registerLocalFiles(
+  database: DatabaseClient,
+  filePaths: string[],
+  mode: LibraryMode = "normal"
+): Promise<{ added: number; skipped: number }> {
+  let added = 0;
+  let skipped = 0;
+
+  for (const filePath of filePaths) {
+    const ext = path.extname(filePath).toLowerCase();
+    if (!VIDEO_EXTENSIONS.includes(ext as (typeof VIDEO_EXTENSIONS)[number])) {
+      skipped++;
+      continue;
+    }
+
+    if (database.findMovieIdBySourcePath(filePath)) {
+      skipped++;
+      continue;
+    }
+
+    const stem = path.basename(filePath, ext);
+    const parsed = parseMetadata(stem);
+
+    let resolution = parsed.resolution;
+    try {
+      const probe = await probeVideoFile(filePath);
+      if (probe.valid && probe.height) {
+        if (probe.height >= 2160) resolution = "2160P";
+        else if (probe.height >= 1080) resolution = "1080P";
+        else if (probe.height >= 720) resolution = "720P";
+        else if (probe.height >= 480) resolution = "480P";
+      }
+    } catch { /* use filename-derived resolution if probe unavailable */ }
+
+    database.upsertMovie({
+      id: database.createMovieId(filePath),
+      title: parsed.title || stem,
+      year: parsed.year,
+      videoId: parsed.videoId,
+      sourcePath: filePath,
+      folderPath: path.dirname(filePath),
+      libraryMode: mode,
+      resolution,
+      posterUrl: null,
+      posterSource: "none",
+      actresses: [],
+      keywords: parsed.keywords,
+    });
+    added++;
+  }
+
+  return { added, skipped };
+}
+
 async function ensureUniquePath(initialPath: string): Promise<string> {
   const extension = path.extname(initialPath);
   const stem = path.basename(initialPath, extension);
@@ -842,17 +901,38 @@ async function ensureUniquePath(initialPath: string): Promise<string> {
   return candidate;
 }
 
+/** Robust file move for Windows + cross-device scenarios.
+ *  Handles: EXDEV (cross-drive), EPERM/EACCES (read-only attr / ACL),
+ *  EBUSY (file locked — retries up to 5× with 300 ms back-off). */
 async function moveFile(sourcePath: string, targetPath: string): Promise<void> {
-  try {
-    await fs.rename(sourcePath, targetPath);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code !== "EXDEV") {
+  // Retry loop for locked files (EBUSY / EPERM on Windows)
+  const RETRIES = 5;
+  const RETRY_DELAY_MS = 300;
+
+  for (let attempt = 1; attempt <= RETRIES; attempt++) {
+    try {
+      await fs.rename(sourcePath, targetPath);
+      return; // success
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+
+      // Transient lock — wait and retry
+      if ((code === "EBUSY" || code === "EPERM") && attempt < RETRIES) {
+        await new Promise<void>((resolve) => setTimeout(resolve, RETRY_DELAY_MS * attempt));
+        continue;
+      }
+
+      // Cross-device OR persistent permission error → fall back to copy + delete
+      if (code === "EXDEV" || code === "EPERM" || code === "EACCES") {
+        await fs.copyFile(sourcePath, targetPath);
+        // Strip read-only attribute before deleting (Windows ACL)
+        await fs.chmod(sourcePath, 0o666).catch(() => undefined);
+        await fs.unlink(sourcePath);
+        return;
+      }
+
       throw error;
     }
-
-    await fs.copyFile(sourcePath, targetPath);
-    await fs.unlink(sourcePath);
   }
 }
 
@@ -862,8 +942,9 @@ async function cleanupDirectory(directory: string): Promise<void> {
   }
 
   const remaining = await fs.readdir(directory);
-  if (remaining.length === 0) {
-    await fs.rmdir(directory).catch(() => undefined);
+  const real = remaining.filter((f) => f !== "Thumbs.db" && f !== "desktop.ini" && f !== ".DS_Store");
+  if (real.length === 0) {
+    await fs.rm(directory, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
@@ -878,8 +959,18 @@ async function exists(candidate: string): Promise<boolean> {
 
 function formatError(error: unknown): string {
   if (error instanceof Error) {
-    return error.message;
+    const code = (error as NodeJS.ErrnoException).code;
+    const hint =
+      code === "EPERM" || code === "EACCES"
+        ? " (permission denied — file may be in use or read-only)"
+        : code === "ENOENT"
+        ? " (source file not found)"
+        : code === "ENOSPC"
+        ? " (disk full)"
+        : code
+        ? ` [${code}]`
+        : "";
+    return `${error.message}${hint}`;
   }
-
   return "Unknown scanner error";
 }

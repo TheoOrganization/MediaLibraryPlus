@@ -68,7 +68,20 @@ export async function moveMovieToMode(
       organizationSettings
     }, path.extname(movie.sourcePath))
   );
-  await moveFile(movie.sourcePath, targetVideoPath);
+  try {
+    await moveFile(movie.sourcePath, targetVideoPath);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    const hint =
+      code === "EPERM" || code === "EACCES"
+        ? " — file may be read-only or open in another app"
+        : code === "ENOSPC"
+        ? " — destination disk is full"
+        : code
+        ? ` [${code}]`
+        : "";
+    throw new Error(`Cannot move "${path.basename(movie.sourcePath)}"${hint}`);
+  }
 
   const movedSubtitles: SubtitleRecord[] = [];
   for (const subtitle of movie.subtitles) {
@@ -151,17 +164,34 @@ async function ensureUniquePath(initialPath: string): Promise<string> {
   return candidate;
 }
 
+/** Robust file move for Windows + cross-device scenarios.
+ *  Handles: EXDEV (cross-drive), EPERM/EACCES (read-only attr / ACL),
+ *  EBUSY (file locked — retries up to 5× with 300 ms back-off). */
 async function moveFile(sourcePath: string, targetPath: string): Promise<void> {
-  try {
-    await fs.rename(sourcePath, targetPath);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code !== "EXDEV") {
+  const RETRIES = 5;
+  const RETRY_DELAY_MS = 300;
+
+  for (let attempt = 1; attempt <= RETRIES; attempt++) {
+    try {
+      await fs.rename(sourcePath, targetPath);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+
+      if ((code === "EBUSY" || code === "EPERM") && attempt < RETRIES) {
+        await new Promise<void>((resolve) => setTimeout(resolve, RETRY_DELAY_MS * attempt));
+        continue;
+      }
+
+      if (code === "EXDEV" || code === "EPERM" || code === "EACCES") {
+        await fs.copyFile(sourcePath, targetPath);
+        await fs.chmod(sourcePath, 0o666).catch(() => undefined);
+        await fs.unlink(sourcePath);
+        return;
+      }
+
       throw error;
     }
-
-    await fs.copyFile(sourcePath, targetPath);
-    await fs.unlink(sourcePath);
   }
 }
 
@@ -170,9 +200,12 @@ async function cleanupDirectory(directory: string): Promise<void> {
     return;
   }
 
+  // readdir returns only user-visible names; use readdirSync equiv that includes hidden
   const remaining = await fs.readdir(directory);
-  if (remaining.length === 0) {
-    await fs.rmdir(directory).catch(() => undefined);
+  // Filter out Windows thumb/desktop.ini artifacts before deciding to remove
+  const real = remaining.filter((f) => f !== "Thumbs.db" && f !== "desktop.ini" && f !== ".DS_Store");
+  if (real.length === 0) {
+    await fs.rm(directory, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 

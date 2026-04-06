@@ -767,6 +767,16 @@ code {
   word-break: break-word;
 }
 
+.subtitle-badge {
+  justify-self: start;
+  font-size: 0.72rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  background: rgba(108, 198, 187, 0.14);
+  color: var(--secondary);
+  letter-spacing: 0.02em;
+}
+
 .actress-grid {
   display: grid;
   grid-template-columns: repeat(var(--actress-cols, 5), 1fr);
@@ -1551,7 +1561,59 @@ code {
   background: rgba(10,12,18,0.95);
   padding: 0.5rem 1rem 0.75rem;
   border-top: 1px solid var(--line);
+  position: relative;
 }
+
+/* Config popover — appears above the controls bar */
+.player-config-panel {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  right: 0;
+  background: rgba(14,17,26,0.98);
+  border-top: 1px solid var(--line);
+  border-bottom: none;
+  padding: 0.75rem 1rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  z-index: 30;
+}
+.player-config-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 110px;
+}
+.player-config-section > label {
+  font-size: 0.72rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.player-config-row {
+  flex-direction: row !important;
+  align-items: center;
+  gap: 0.5rem;
+}
+.player-speed-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.player-speed-item {
+  background: rgba(255,255,255,0.06);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 0.78rem;
+  padding: 0.2rem 0.45rem;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.1s;
+}
+.player-speed-item:hover { background: rgba(255,255,255,0.12); }
+.player-speed-item.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+
 
 .player-seek {
   width: 100%;

@@ -3,6 +3,7 @@ import type { MovieRecord, OnlineSubtitleResult, PlayerSettings } from "../../..
 import type { } from "react";
 import { formatTime } from "../utils";
 import { extractVideoIdCandidates } from "../../../shared/videoId";
+import styles from './PlayerPage.module.css';
 
 interface PlayerPageProps {
   // movie data
@@ -170,7 +171,7 @@ export function PlayerPage({
           </span>
         </div>
         <div className="player-topbar-actions">
-          <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+          <div className={styles.topbarFlex}>
             <button className="ghost-button" type="button" onClick={async () => {
               if (allPlayerMovies.length === 0) return;
               // enable autoplay next and start from first
@@ -214,7 +215,7 @@ export function PlayerPage({
                   ) : null;
                 })()}
                 {allPlayerMovies.length === 0 ? (
-                  <p className="subtle" style={{ padding: "1rem" }}>No movies in library</p>
+                  <p className={`subtle ${styles.noMoviesSubtle}`}>No movies in library</p>
                 ) : allPlayerMovies.map((m) => (
                   <button
                     key={m.id}
@@ -306,32 +307,42 @@ export function PlayerPage({
                 </div>
               </div>
               <div className="player-config-section">
-                <label>Subtitle size: {playerSettings.subtitleFontSize}px</label>
-                <input type="range" min={12} max={48}
-                  value={playerSettings.subtitleFontSize}
-                  onChange={(e) => setPlayerSettings((s) => ({ ...s, subtitleFontSize: Number(e.target.value) }))}
-                />
+                <label>
+                  Subtitle size: {playerSettings.subtitleFontSize}px
+                  <input id="subtitle-size" type="range" min={12} max={48}
+                    value={playerSettings.subtitleFontSize}
+                    aria-label="Subtitle font size (12 to 48px)"
+                    onChange={(e) => setPlayerSettings((s) => ({ ...s, subtitleFontSize: Number(e.target.value) }))}
+                  />
+                </label>
               </div>
               <div className="player-config-section">
-                <label>Subtitle color</label>
-                <input type="color" value={playerSettings.subtitleColor}
-                  onChange={(e) => setPlayerSettings((s) => ({ ...s, subtitleColor: e.target.value }))}
-                />
+                <label>
+                  Subtitle color
+                  <input id="subtitle-color" type="color" value={playerSettings.subtitleColor}
+                    aria-label="Subtitle color picker"
+                    onChange={(e) => setPlayerSettings((s) => ({ ...s, subtitleColor: e.target.value }))}
+                  />
+                </label>
               </div>
               <div className="player-config-section player-config-row">
-                <label>Auto-play next</label>
-                <input type="checkbox" checked={playerSettings.autoPlayNext}
-                  onChange={(e) => setPlayerSettings((s) => ({ ...s, autoPlayNext: e.target.checked }))}
-                />
+                <label className="player-config-row-label">
+                  <input id="player-autoplay-next" type="checkbox" checked={playerSettings.autoPlayNext}
+                    onChange={(e) => setPlayerSettings((s) => ({ ...s, autoPlayNext: e.target.checked }))}
+                  />
+                  Auto-play next
+                </label>
               </div>
               <div className="player-config-section player-config-row">
-                <label>Remember position</label>
-                <input type="checkbox" checked={playerSettings.rememberPosition}
-                  onChange={(e) => setPlayerSettings((s) => ({ ...s, rememberPosition: e.target.checked }))}
-                />
+                <label className="player-config-row-label">
+                  <input id="player-remember-position" type="checkbox" checked={playerSettings.rememberPosition}
+                    onChange={(e) => setPlayerSettings((s) => ({ ...s, rememberPosition: e.target.checked }))}
+                  />
+                  Remember position
+                </label>
               </div>
               <div className="player-config-section">
-                <button className="player-btn" type="button" style={{ width: "100%" }}
+                <button className={`player-btn ${styles.saveBtnFull}`} type="button" 
                   onClick={async () => {
                     await playerSaveSettings(playerSettings);
                     setPlayerVolume(playerSettings.defaultVolume);
@@ -350,6 +361,8 @@ export function PlayerPage({
             min={0}
             max={playerDuration || 100}
             value={playerCurrentTime}
+            aria-label="Seek position"
+            title="Drag to seek"
             onChange={(e) => {
               const t = Number(e.target.value);
               if (videoRef.current) videoRef.current.currentTime = t;
@@ -398,6 +411,8 @@ export function PlayerPage({
                 className="player-volume"
                 type="range" min={0} max={1} step={0.05}
                 value={playerMuted ? 0 : playerVolume}
+                aria-label="Volume level"
+                title="Adjust volume"
                 onChange={(e) => {
                   const v = Number(e.target.value);
                   setPlayerVolume(v);
@@ -430,7 +445,7 @@ export function PlayerPage({
                 }}>
                 {playerIsFullscreen ? "⊡" : "⛶"}
               </button>
-              <div ref={playerConfigRef as React.RefObject<HTMLDivElement>} style={{ position: "relative", display: "inline-block" }}>                <button
+              <div ref={playerConfigRef as React.RefObject<HTMLDivElement>} className={styles.configRelative}>                <button
                   className={`player-btn${playerShowConfig ? " active" : ""}`}
                   title="Player settings"
                   type="button"
@@ -468,9 +483,10 @@ export function PlayerPage({
             <div className="player-sub-divider">Online — SubtitleCat</div>
 
 
-            <div className="player-sub-search-row" style={{ gap: 8, display: 'flex', flexDirection: 'row', alignItems: 'center' }}>
+            <div className={`player-sub-search-row ${styles.subSearchRow}`}>
               <select
                 className="player-sub-lang-select"
+                aria-label="Target language for subtitle search"
                 value={playerSubTargetLang}
                 onChange={(e) => { setPlayerSubTargetLang(e.target.value); setPlayerSubtitles([]); setPlayerSubHasSearched(false); }}
               >
@@ -491,9 +507,8 @@ export function PlayerPage({
                 <option value="all">All languages</option>
               </select>
               <input
-                className="player-sub-search-input"
+                className={`player-sub-search-input ${styles.subSearchInput}`}
                 type="text"
-                style={{ flex: 1, minWidth: 0 }}
                 value={playerSubSearchQuery}
                 onChange={e => setPlayerSubSearchQuery(e.target.value)}
                 placeholder="Search by DVDID or title"
@@ -543,7 +558,7 @@ export function PlayerPage({
               return (
                 <div className="player-sub-candidates">
                   <div className="player-sub-candidates-title">Detected ID candidates:</div>
-                  <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                  <div className={styles.candidatesWrap}>
                     {candidates.map((c) => (
                       <button key={c} className="ghost-button" type="button" onClick={() => { setPlayerSubHasSearched(false); setPlayerSubSearchQuery(c); void handleSearchSubtitles(c); }}>
                         {c}

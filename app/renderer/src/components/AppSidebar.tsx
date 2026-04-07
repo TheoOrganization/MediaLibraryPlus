@@ -1,4 +1,5 @@
 import React from "react";
+import styles from './AppSidebar.module.css';
 import type { AppPage, MovieRecord } from "../../../shared/contracts";
 
 interface PageEntry {
@@ -34,8 +35,9 @@ export function AppSidebar({
   return (
     <>
       <aside
-        className={collapsed ? "sidebar collapsed" : "sidebar"}
-        style={collapsed ? undefined : { width }}
+        className={`${collapsed ? "sidebar collapsed" : "sidebar"} ${styles.dynamicWidth}`}
+        style={{ '--sidebarWidth': `${width}px` } as React.CSSProperties}
+
       >
         <button
           aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}

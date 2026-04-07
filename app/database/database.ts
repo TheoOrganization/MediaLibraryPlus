@@ -634,6 +634,10 @@ export class DatabaseClient {
     return result;
   }
 
+  deleteActressPhoto(name: string): void {
+    this.db.prepare("DELETE FROM actress_photos WHERE name = ?").run(name);
+  }
+
   private getSetting(key: string): string | null {
     const row = this.db
       .prepare("SELECT value FROM settings WHERE key = ?")

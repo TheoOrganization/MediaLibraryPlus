@@ -60,9 +60,13 @@ export function extractVideoIdCandidates(value: string): string[] {
   for (const match of normalized.matchAll(standardPattern)) {
     const [, prefix, digits, suffix] = match;
     const base = `${prefix}-${digits}`;
-    addCandidate(suffix ? `${base}-${suffix}` : base);
+    // Prefer the base ID (PREFIX-DIGITS) first so variants like A/B group to the same base
+    addCandidate(base);
     if (suffix) {
-      addCandidate(base);
+      const suf = suffix.toUpperCase();
+      if (suf !== prefix) {
+        addCandidate(`${base}-${suffix}`);
+      }
     }
   }
 

@@ -29,6 +29,7 @@ interface ActressesPageProps {
   setSelectedMovieId: (id: string) => void;
   setActivePage: (page: AppPage) => void;
   setContextMenu: (menu: { movie: MovieRecord; x: number; y: number } | null) => void;
+  setActressContextMenu: (menu: { name: string; x: number; y: number } | null) => void;
   onRefreshActressPhotos: () => Promise<void>;
 }
 
@@ -47,6 +48,7 @@ export function ActressesPage({
   setSelectedMovieId,
   setActivePage,
   setContextMenu,
+  setActressContextMenu,
   onRefreshActressPhotos,
 }: ActressesPageProps) {
   const activeActressEntry = selectedActress
@@ -203,6 +205,10 @@ export function ActressesPage({
                 className="actress-card"
                 key={actress.name}
                 onClick={() => setSelectedActress(actress.name)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setActressContextMenu({ name: actress.name, x: e.clientX, y: e.clientY });
+                }}
                 title={`View ${actress.name}'s titles`}
                 type="button"
               >

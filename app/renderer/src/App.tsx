@@ -23,6 +23,7 @@ import { AppSidebar } from "./components/AppSidebar";
 import { AppTopBar } from "./components/AppTopBar";
 import { ActressesPage } from "./components/ActressesPage";
 import { ContextMenu } from "./components/ContextMenu";
+import { ActressContextMenu } from "./components/ActressContextMenu";
 import { HomePage } from "./components/HomePage";
 import { LibraryPage } from "./components/LibraryPage";
 import { SearchPage } from "./components/SearchPage";
@@ -72,6 +73,11 @@ export function App() {
   const [pinInput, setPinInput] = useState("");
   const [contextMenu, setContextMenu] = useState<{
     movie: MovieRecord;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [actressContextMenu, setActressContextMenu] = useState<{
+    name: string;
     x: number;
     y: number;
   } | null>(null);
@@ -405,16 +411,6 @@ export function App() {
           isScanning={isScanning}
           onOpenScanOptions={openScanOptions}
           onScanSaved={() => void handleScanSaved()}
-          onAddVideoFiles={async () => {
-            if (!desktopApi) return;
-            const result = await desktopApi.addVideoFiles();
-            if (result.added > 0) {
-              await refreshMovies(deferredSearch);
-              setStatusMessage(`Added ${result.added} video file${result.added !== 1 ? "s" : ""} to library.`);
-            } else if (result.skipped > 0) {
-              setStatusMessage(`No new files added — ${result.skipped} file${result.skipped !== 1 ? "s were" : " was"} already in the library.`);
-            }
-          }}
           onCancelScan={() => void desktopApi?.cancelScan()}
           scanProgress={scanProgress}
           scanStageLabel={scanStageLabel}
@@ -479,6 +475,7 @@ export function App() {
             setSelectedMovieId={setSelectedMovieId}
             setActivePage={setActivePage}
             setContextMenu={setContextMenu}
+            setActressContextMenu={setActressContextMenu}
             onRefreshActressPhotos={handleRefreshActressPhotos}
           />
         )}
@@ -625,6 +622,29 @@ export function App() {
           onToggleSelect={() => { toggleSelected(contextMenu.movie.id); setContextMenu(null); }}
           onCopyPath={() => { void navigator.clipboard.writeText(contextMenu.movie.sourcePath); setContextMenu(null); }}
           onCopyVideoId={contextMenu.movie.videoId ? () => { void navigator.clipboard.writeText(contextMenu.movie.videoId!); setContextMenu(null); } : undefined}
+        />
+      )}
+
+      {actressContextMenu && (
+        <ActressContextMenu
+          menu={actressContextMenu}
+          onClose={() => setActressContextMenu(null)}
+          onSetPhoto={async () => {
+            if (!desktopApi) return;
+            const updated = await desktopApi.actressSetPhoto(actressContextMenu.name);
+            setActressPhotos(updated);
+            setActressContextMenu(null);
+          }}
+          onRemovePhoto={async () => {
+            if (!desktopApi) return;
+            const updated = await desktopApi.actressRemovePhoto(actressContextMenu.name);
+            setActressPhotos(updated);
+            setActressContextMenu(null);
+          }}
+          onViewTitles={() => {
+            setSelectedActress(actressContextMenu.name);
+            setActressContextMenu(null);
+          }}
         />
       )}
 

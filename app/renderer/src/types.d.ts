@@ -38,6 +38,7 @@ declare global {
       getActressPhotos: () => Promise<Record<string, string>>;
       refreshActressPhotos: () => Promise<Record<string, string>>;
       actressSetPhoto: (name: string) => Promise<Record<string, string>>;
+      actressRemovePhoto: (name: string) => Promise<Record<string, string>>;
       playerFetchSubtitles: (dvdId: string) => Promise<OnlineSubtitleResult[]>;
       playerDownloadSubtitle: (url: string) => Promise<string | null>;
       playerGetSettings: () => Promise<PlayerSettings>;
@@ -48,7 +49,6 @@ declare global {
       addSubtitleDir: () => Promise<AppShellState>;
       removeSubtitleDir: (dir: string) => Promise<AppShellState>;
       scanSubtitleDirs: () => Promise<SubtitleScanResult>;
-      addVideoFiles: () => Promise<{ added: number; skipped: number }>;
     };
   }
 }

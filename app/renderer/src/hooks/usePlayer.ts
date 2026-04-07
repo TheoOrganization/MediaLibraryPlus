@@ -36,6 +36,24 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
   moviesRef.current = movies;
   const allMoviesPoolRef = useRef<MovieRecord[]>(allMoviesPool);
   allMoviesPoolRef.current = allMoviesPool;
+  const libraryRootsRef = useRef<string[]>([]);
+
+  // Fetch app state to learn configured library roots (used to identify "imported" files)
+  useEffect(() => {
+    if (!desktopApi) return;
+    void desktopApi.getAppState().then((state) => {
+      const roots: string[] = [];
+      if (state?.roots) {
+        for (const mode of ["normal", "gentle"] as const) {
+          const arr = state.roots[mode] ?? [];
+          for (const r of arr) roots.push(r.replace(/\\/g, "/").toLowerCase());
+        }
+      }
+      libraryRootsRef.current = roots.map((r) => (r.endsWith("/") ? r : r + "/"));
+    }).catch(() => {
+      libraryRootsRef.current = [];
+    });
+  }, [desktopApi]);
 
   // ── State ─────────────────────────────────────────────────────────────────
   const [playerMovieId, setPlayerMovieId] = useState<string | null>(null);
@@ -210,7 +228,21 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
 
   /** Navigate to next/previous movie in the playlist */
   function navigatePlaylist(direction: 1 | -1): void {
-    const pool = allMoviesPoolRef.current.length > 0 ? allMoviesPoolRef.current : moviesRef.current;
+    // Prefer explicit all-movies pool when provided. Otherwise, only include movies that
+    // are imported into configured library roots (moved/renamed into library folders).
+    const fallbackPool = ((): MovieRecord[] => {
+      const roots = libraryRootsRef.current;
+      if (roots.length === 0) return moviesRef.current;
+      return moviesRef.current.filter((m) => {
+        try {
+          const sp = (m.sourcePath ?? "").replace(/\\/g, "/").toLowerCase();
+          return roots.some((root) => sp.startsWith(root));
+        } catch {
+          return false;
+        }
+      });
+    })();
+    const pool = allMoviesPoolRef.current.length > 0 ? allMoviesPoolRef.current : fallbackPool;
     const idx = pool.findIndex((m) => m.id === playerMovieIdRef.current);
     if (direction === 1 && idx >= 0 && idx < pool.length - 1) {
       void loadMovieIntoPlayer(pool[idx + 1]);

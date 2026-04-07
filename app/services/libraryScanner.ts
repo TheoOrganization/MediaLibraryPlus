@@ -14,6 +14,7 @@ import {
   ensureLibraryTargetDirectory,
   writeMovieNfo
 } from "./libraryLayout";
+import { moveFile } from "./fileService";
 import type {
   DuplicateFile,
   DuplicateGroup,
@@ -75,7 +76,7 @@ export const DEFAULT_SCAN_OPTIONS: ScanAutomationOptions = {
   importOnlyCompleteVideos: true,
   importBetterQuality: true,
   autoResolveDuplicates: false,
-  moveRename: false,
+  moveRename: true,
   copyToLibrary: false,
   scanAllSubfolders: true,
   resolveLongPath: true,
@@ -226,6 +227,18 @@ export async function scanLibraries(
         autoSelected: i === 0
       }))
     }));
+
+  // Diagnostic: log duplicate groups and file details for verification
+  if (duplicateGroups.length > 0) {
+    for (const dg of duplicateGroups) {
+      // eslint-disable-next-line no-console
+      console.log(`[scanner] DuplicateGroup key=${dg.key} videoId=${dg.videoId} title=${dg.title}`);
+      for (const f of dg.files) {
+        // eslint-disable-next-line no-console
+        console.log(`[scanner]  - ${f.path} size=${f.fileSize} res=${f.resolution} auto=${f.autoSelected}`);
+      }
+    }
+  }
 
   for (const group of processingGroups) {
     if (cancelToken?.cancelled) break;
@@ -632,7 +645,8 @@ function buildProcessingGroups(
 
   for (const candidate of candidates) {
     const key = candidate.parsed.videoId
-      ? `id:${normalizeForKey(candidate.parsed.videoId)}`
+      ? `      # stop any dev/electron processes first, then:
+      npm rebuild better-sqlite3 || npm installid:${normalizeForKey(candidate.parsed.videoId)}`
       : `${normalizeForKey(candidate.parsed.title)}:${candidate.parsed.year ?? "unknown"}`;
     const current = groupedCandidates.get(key) ?? [];
     current.push(candidate);
@@ -645,13 +659,33 @@ function buildProcessingGroups(
 }
 
 function compareCandidateQuality(left: ScanCandidate, right: ScanCandidate): number {
-  const leftResolution = resolutionScore(left.parsed.resolution);
-  const rightResolution = resolutionScore(right.parsed.resolution);
-  if (leftResolution !== rightResolution) {
-    return leftResolution - rightResolution;
+  // Primary preference: larger file size
+  const sizeDiff = left.fileSize - right.fileSize;
+  if (sizeDiff !== 0) return sizeDiff;
+
+  // Secondary preference: prefer base name (no A/B suffix) over suffixed variants
+  const leftStem = path.basename(left.videoFile, path.extname(left.videoFile));
+  const rightStem = path.basename(right.videoFile, path.extname(right.videoFile));
+  const leftSuffixMatch = leftStem.match(/[- _]([A-Za-z])$/);
+  const rightSuffixMatch = rightStem.match(/[- _]([A-Za-z])$/);
+  const leftSuffix = leftSuffixMatch ? leftSuffixMatch[1].toUpperCase() : null;
+  const rightSuffix = rightSuffixMatch ? rightSuffixMatch[1].toUpperCase() : null;
+
+  if (leftSuffix && !rightSuffix) return -1; // right is base -> prefer right
+  if (!leftSuffix && rightSuffix) return 1;  // left is base -> prefer left
+
+  // If both have single-letter suffixes, prefer A over B
+  if (leftSuffix && rightSuffix && leftSuffix !== rightSuffix) {
+    if (leftSuffix === "A" && rightSuffix === "B") return 1;
+    if (leftSuffix === "B" && rightSuffix === "A") return -1;
   }
 
-  return left.fileSize - right.fileSize;
+  // Fallback to resolution score
+  const leftResolution = resolutionScore(left.parsed.resolution);
+  const rightResolution = resolutionScore(right.parsed.resolution);
+  if (leftResolution !== rightResolution) return leftResolution - rightResolution;
+
+  return 0;
 }
 
 function resolutionScore(resolution: string): number {
@@ -904,37 +938,7 @@ async function ensureUniquePath(initialPath: string): Promise<string> {
 /** Robust file move for Windows + cross-device scenarios.
  *  Handles: EXDEV (cross-drive), EPERM/EACCES (read-only attr / ACL),
  *  EBUSY (file locked — retries up to 5× with 300 ms back-off). */
-async function moveFile(sourcePath: string, targetPath: string): Promise<void> {
-  // Retry loop for locked files (EBUSY / EPERM on Windows)
-  const RETRIES = 5;
-  const RETRY_DELAY_MS = 300;
-
-  for (let attempt = 1; attempt <= RETRIES; attempt++) {
-    try {
-      await fs.rename(sourcePath, targetPath);
-      return; // success
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-
-      // Transient lock — wait and retry
-      if ((code === "EBUSY" || code === "EPERM") && attempt < RETRIES) {
-        await new Promise<void>((resolve) => setTimeout(resolve, RETRY_DELAY_MS * attempt));
-        continue;
-      }
-
-      // Cross-device OR persistent permission error → fall back to copy + delete
-      if (code === "EXDEV" || code === "EPERM" || code === "EACCES") {
-        await fs.copyFile(sourcePath, targetPath);
-        // Strip read-only attribute before deleting (Windows ACL)
-        await fs.chmod(sourcePath, 0o666).catch(() => undefined);
-        await fs.unlink(sourcePath);
-        return;
-      }
-
-      throw error;
-    }
-  }
-}
+// Use robust moveFile from fileService (handles long-path, locks, EXDEV, etc.)
 
 async function cleanupDirectory(directory: string): Promise<void> {
   if (!(await exists(directory))) {

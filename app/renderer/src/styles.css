@@ -1407,6 +1407,35 @@ code {
   position: relative;
 }
 
+.player-movie-dropdown {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  min-width: 320px;
+  max-height: 420px;
+  overflow: auto;
+  background: linear-gradient(180deg, rgba(20,26,33,0.96), rgba(15,20,26,0.9));
+  border: 1px solid rgba(255,255,255,0.06);
+  border-radius: 12px;
+  padding: 0.5rem;
+  box-shadow: 0 18px 46px rgba(0,0,0,0.45);
+  z-index: 60;
+  transform: translateX(100%);
+  opacity: 0;
+  transition: transform 240ms cubic-bezier(0.2, 0.9, 0.2, 1), opacity 180ms ease;
+  will-change: transform, opacity;
+}
+
+.player-movie-dropdown.enter {
+  transform: translateX(0%);
+  opacity: 1;
+}
+
+.player-movie-dropdown.exit {
+  transform: translateX(100%);
+  opacity: 0;
+}
+
 .player-movie-pick-btn {
   display: flex;
   align-items: center;

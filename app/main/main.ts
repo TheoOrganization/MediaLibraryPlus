@@ -1,11 +1,9 @@
-import fs from "node:fs";
 import path from "node:path";
+import fs from "node:fs/promises";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { DatabaseClient } from "../database/database";
 import { moveMovieToMode } from "../services/fileService";
-import { DEFAULT_SCAN_OPTIONS, scanLibraries, createCancelToken, registerLocalFiles, type CancelToken } from "../services/libraryScanner";
-import { extractVideoIdCandidates } from "../shared/videoId";
-import { VIDEO_EXTENSIONS } from "../shared/contracts";
+import { DEFAULT_SCAN_OPTIONS, scanLibraries, createCancelToken, type CancelToken } from "../services/libraryScanner";
 import { enrichMoviePoster } from "../services/metadataService";
 import type {
   AppShellState,
@@ -20,8 +18,7 @@ import type {
   ScanAutomationOptions,
   ScanMode,
   ScanProgress,
-  ScanSummary,
-  SubtitleScanResult
+  ScanSummary
 } from "../shared/contracts";
 
 let mainWindow: BrowserWindow | null = null;
@@ -50,6 +47,20 @@ function createWindow(): void {
   } else {
     void mainWindow.loadFile(path.join(__dirname, "../renderer/index.html"));
   }
+
+  // Forward renderer console messages to the main process terminal for debugging
+  mainWindow.webContents.on("console-message", (_event, level, message, line, sourceId) => {
+    const levelName = level === 0 ? "LOG" : level === 1 ? "WARNING" : level === 2 ? "ERROR" : `LVL${level}`;
+    // Print a compact log line to terminal
+    // eslint-disable-next-line no-console
+    console.log(`[renderer:${levelName}] ${message} (${sourceId}:${line})`);
+  });
+
+  // Also log unhandled renderer crashes
+  mainWindow.webContents.on("render-process-gone", (_event, details) => {
+    // eslint-disable-next-line no-console
+    console.error(`[renderer:CRASH] Reason=${details.reason} exitCode=${details.exitCode}`);
+  });
 }
 
 function buildShellState(): AppShellState {
@@ -58,10 +69,10 @@ function buildShellState(): AppShellState {
     platform: process.platform,
     gentleUnlocked,
     roots: database.getRoots(),
-    subtitleDirs: database.getSubtitleDirs(),
     starterPinHint: database.getStarterPinHint(),
     metadataSettings: database.getMetadataSettings(),
-    organizationSettings: database.getOrganizationSettings()
+    organizationSettings: database.getOrganizationSettings(),
+    subtitleDirs: database.getSubtitleDirs()
   };
 }
 
@@ -76,11 +87,11 @@ function emptyScanSummary(scannedRoots?: LibraryRoots): ScanSummary {
     skipped: 0,
     errors: [],
     invalidFiles: [],
-    duplicateGroups: [],
     scannedRoots: scannedRoots ?? {
       normal: [],
       gentle: []
     },
+    duplicateGroups: [],
     cancelled: true
   };
 }
@@ -198,8 +209,8 @@ async function backfillMoviePosters(
 }
 
 async function fetchSubtitleCatResults(query: string): Promise<OnlineSubtitleResult[]> {
-  try {
-    const url = `https://www.subtitlecat.com/index.php?search=${encodeURIComponent(query)}`;
+  async function searchOnce(q: string): Promise<OnlineSubtitleResult[]> {
+    const url = `https://www.subtitlecat.com/index.php?search=${encodeURIComponent(q)}`;
     const response = await fetch(url, {
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
@@ -211,38 +222,38 @@ async function fetchSubtitleCatResults(query: string): Promise<OnlineSubtitleRes
     const html = await response.text();
     const results: OnlineSubtitleResult[] = [];
 
-    // Match subtitle rows — subtitlecat uses table rows with links
-    const rowRegex = /<tr[^>]*>[\s\S]*?<\/tr>/gi;
-    const rows = html.match(rowRegex) ?? [];
-
-    for (const row of rows) {
-      // Extract download link: /sub/XXXXXX/ or similar
-      const linkMatch = row.match(/href="(\/[^"]*(?:download|sub)[^"]*\.srt[^"]*)"/i)
-        ?? row.match(/href="(\/index\.php\?id=\d+[^"]*)"/i)
-        ?? row.match(/href="(\/[^"]*sub[^"]*\d+[^"]*)"/i);
+    // New: Match subtitle rows by looking for lines with SONE-184 and a download link
+    // Each row is a | delimited line, so split by lines and look for download links
+    const lines = html.split(/\r?\n/);
+    for (const line of lines) {
+      // Look for download link (e.g. href="/sub/xxxxxx/filename.srt")
+      const linkMatch = line.match(/href=\"(\/sub\/[^\"]+\.srt)\"/i);
       if (!linkMatch) continue;
-
       const rawUrl = linkMatch[1];
-      const downloadUrl = rawUrl.startsWith("http") ? rawUrl : `https://www.subtitlecat.com${rawUrl}`;
+      const downloadUrl = `https://www.subtitlecat.com${rawUrl}`;
 
-      // Extract language from flag img alt or lang cell
-      const langMatch = row.match(/alt="([^"]{2,30})"\s+(?:class|title)="[^"]*flag/i)
-        ?? row.match(/<td[^>]*>([A-Za-z ]{3,30})<\/td>/i);
+      // Extract title (e.g. SONE-184-xxx)
+      const titleMatch = line.match(/>(SONE-[^<]+)</i) || line.match(/>([^<]{3,})<\/a>/i);
+      const title = titleMatch?.[1]?.trim() ?? q;
+
+      // Extract language (look for e.g. translated from English, or flag alt)
+      const langMatch = line.match(/translated from ([A-Za-z]+)/i) || line.match(/alt=\"([A-Za-z ]{2,30})\"/i);
       const language = langMatch?.[1]?.trim() ?? "Unknown";
       const langCode = language.toLowerCase().slice(0, 2);
 
-      // Extract title
-      const titleMatch = row.match(/<a[^>]+href="[^"]*"[^>]*>([^<]{3,})<\/a>/i);
-      const title = titleMatch?.[1]?.trim() ?? query;
-
       const id = `${langCode}-${results.length}`;
-      // Avoid duplicates
       if (!results.some((r) => r.downloadUrl === downloadUrl)) {
         results.push({ id, title, language, languageCode: langCode, downloadUrl, downloads: 0 });
       }
     }
-
     return results.slice(0, 30);
+  }
+  try {
+    let results = await searchOnce(query);
+    if (results.length === 0 && query !== query.toUpperCase()) {
+      results = await searchOnce(query.toUpperCase());
+    }
+    return results;
   } catch {
     return [];
   }
@@ -345,13 +356,52 @@ function registerHandlers(): void {
     }
   });
 
-  ipcMain.handle("movies:scan", async (_event, options?: ScanAutomationOptions) => {
+  ipcMain.handle("movies:scan", async (_event, mode?: LibraryMode) => {
+    if (!mode) {
+      activeScanToken = createCancelToken();
+      try {
+        return await scanLibraries(database, database.getRoots(), {
+          mode: "all",
+          onProgress: emitScanProgress,
+          scanOptions: DEFAULT_SCAN_OPTIONS,
+          cancelToken: activeScanToken
+        });
+      } finally {
+        activeScanToken = null;
+      }
+    }
+
+    const result = await dialog.showOpenDialog(mainWindow!, {
+      properties: ["openDirectory", "createDirectory"]
+    });
+
+    if (result.canceled || result.filePaths.length === 0) {
+      emitScanProgress(buildCancelledProgress(mode));
+      return emptyScanSummary();
+    }
+
+    const currentRoots = database.getRoots();
+    const nextRoots = {
+      ...currentRoots,
+      [mode]: Array.from(new Set([...currentRoots[mode], ...result.filePaths]))
+    };
+    database.setRoots(nextRoots);
+
+    const rootsToScan: LibraryRoots =
+      mode === "normal"
+        ? { normal: result.filePaths, gentle: [] }
+        : { normal: [], gentle: result.filePaths };
+
     activeScanToken = createCancelToken();
     try {
-      return await scanLibraries(database, database.getRoots(), {
-        mode: "all",
+      return await scanLibraries(database, rootsToScan, {
+        mode,
         onProgress: emitScanProgress,
-        scanOptions: options ?? DEFAULT_SCAN_OPTIONS,
+        scanOptions: {
+          ...DEFAULT_SCAN_OPTIONS,
+          addToNormalModeLibrary: mode === "normal",
+          addToGentleModeLibrary: mode === "gentle"
+        },
         cancelToken: activeScanToken
       });
     } finally {
@@ -420,6 +470,39 @@ function registerHandlers(): void {
     }
   );
 
+  ipcMain.handle(
+    "duplicates:resolve",
+    async (_event, keepPath: string, deletePaths: string[], gentleUnlocked?: boolean) => {
+      let deleted = 0;
+      let blocked = 0;
+      for (const p of deletePaths) {
+        try {
+          const movieId = database.findMovieIdBySourcePath(p);
+          const movie = movieId ? database.getMovie(movieId) : null;
+
+          if (movie && movie.libraryMode === "gentle" && !gentleUnlocked) {
+            blocked += 1;
+            continue;
+          }
+
+          await fs.unlink(p).catch(() => undefined);
+
+          if (movieId) {
+            database.deleteMovie(movieId);
+          }
+
+          deleted += 1;
+        } catch (error) {
+          // ignore individual delete errors but proceed
+          // eslint-disable-next-line no-console
+          console.error(`Failed to delete duplicate ${p}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+
+      return { deleted, blocked };
+    }
+  );
+
   ipcMain.handle("auth:unlockGentle", async (_event, pin: string) => {
     if (!database.verifyGentlePin(pin)) {
       return {
@@ -452,17 +535,38 @@ function registerHandlers(): void {
     return database.getAllActressPhotos();
   });
 
+  ipcMain.handle("actress:setPhoto", async (_event, name: string) => {
+    // Let the user pick an image file and store a file:// URL in DB
+    const result = await dialog.showOpenDialog(mainWindow!, {
+      title: `Choose photo for ${name}`,
+      properties: ["openFile"],
+      filters: [
+        { name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "gif"] },
+      ],
+    });
+
+    if (result.canceled || result.filePaths.length === 0) {
+      return database.getAllActressPhotos();
+    }
+
+    const picked = result.filePaths[0];
+    const normalized = picked.replace(/\\/g, "/");
+    const url = `file:///${normalized}`;
+    database.setActressPhoto(name, url);
+    return database.getAllActressPhotos();
+  });
+
+  ipcMain.handle("actress:removePhoto", async (_event, name: string) => {
+    database.deleteActressPhoto(name);
+    return database.getAllActressPhotos();
+  });
+
   ipcMain.handle("player:fetchSubtitles", async (_event, dvdId: string): Promise<OnlineSubtitleResult[]> => {
     return fetchSubtitleCatResults(dvdId);
   });
 
   ipcMain.handle("player:downloadSubtitle", async (_event, url: string): Promise<string | null> => {
     try {
-      // file:// URLs must be read from disk — Node fetch() doesn't support the file: protocol
-      if (url.startsWith("file:")) {
-        const filePath = decodeURIComponent(url.replace(/^file:\/{2,3}/, "").replace(/\//g, path.sep));
-        return fs.readFileSync(filePath, "utf8");
-      }
       const response = await fetch(url, {
         headers: {
           "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
@@ -488,172 +592,6 @@ function registerHandlers(): void {
     // Convert Windows backslashes and return file:// URL for the renderer
     const normalized = filePath.replace(/\\/g, "/");
     return `file:///${normalized}`;
-  });
-
-  ipcMain.handle("actress:setPhoto", async (_event, actressName: string): Promise<Record<string, string>> => {
-    const result = await dialog.showOpenDialog(mainWindow!, {
-      title: `Set photo for ${actressName}`,
-      properties: ["openFile"],
-      filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp", "gif"] }],
-    });
-    if (result.canceled || result.filePaths.length === 0) {
-      return database.getAllActressPhotos();
-    }
-    const sourcePath = result.filePaths[0];
-    const photosDir = path.join(app.getPath("userData"), "actress-photos");
-    fs.mkdirSync(photosDir, { recursive: true });
-    const ext = path.extname(sourcePath).toLowerCase() || ".jpg";
-    const safeName = actressName.replace(/[^a-z0-9]/gi, "_").toLowerCase();
-    const destPath = path.join(photosDir, `${safeName}${ext}`);
-    fs.copyFileSync(sourcePath, destPath);
-    database.setActressPhoto(actressName, `file:///${destPath.replace(/\\/g, "/")}`);
-    return database.getAllActressPhotos();
-  });
-
-  // ── Subtitle directory management ──────────────────────────────────────────
-
-  ipcMain.handle("subtitle:addDir", async (): Promise<AppShellState> => {
-    const result = await dialog.showOpenDialog(mainWindow!, {
-      properties: ["openDirectory"],
-      title: "Select Subtitle Directory",
-    });
-    if (!result.canceled && result.filePaths.length > 0) {
-      const dirs = database.getSubtitleDirs();
-      const newDir = result.filePaths[0];
-      if (!dirs.includes(newDir)) {
-        database.setSubtitleDirs([...dirs, newDir]);
-      }
-    }
-    return buildShellState();
-  });
-
-  ipcMain.handle("subtitle:removeDir", (_event, dir: string): AppShellState => {
-    database.setSubtitleDirs(database.getSubtitleDirs().filter((d) => d !== dir));
-    return buildShellState();
-  });
-
-  ipcMain.handle("subtitle:scan", async (): Promise<SubtitleScanResult> => {
-    const subtitleDirs = database.getSubtitleDirs();
-    const subtitleExts = new Set([".srt", ".vtt", ".ass", ".ssa"]);
-    let total = 0, matched = 0, skipped = 0, unmatched = 0;
-
-    const walkDir = async (dir: string): Promise<string[]> => {
-      const files: string[] = [];
-      try {
-        const entries = await fs.promises.readdir(dir, { withFileTypes: true });
-        for (const entry of entries) {
-          const fullPath = path.join(dir, entry.name);
-          if (entry.isDirectory()) {
-            files.push(...await walkDir(fullPath));
-          } else if (entry.isFile() && subtitleExts.has(path.extname(entry.name).toLowerCase())) {
-            files.push(fullPath);
-          }
-        }
-      } catch { /* skip unreadable dirs */ }
-      return files;
-    };
-
-    // Extract language tag from subtitle filename, e.g. "IPX-787.en.srt" → "en"
-    const extractLang = (subtitlePath: string): string => {
-      const base = path.basename(subtitlePath, path.extname(subtitlePath));
-      const parts = base.split(".");
-      if (parts.length >= 2) {
-        const last = parts[parts.length - 1];
-        if (/^[a-z]{2,8}(-[A-Z]{2,4})?$/.test(last)) return last;
-      }
-      return "";
-    };
-
-    for (const dir of subtitleDirs) {
-      for (const subtitlePath of await walkDir(dir)) {
-        total++;
-        const candidates = extractVideoIdCandidates(
-          path.basename(subtitlePath, path.extname(subtitlePath))
-        );
-        let didMatch = false;
-
-        for (const candidate of candidates) {
-          const hit = database.getMovieByVideoId(candidate);
-          if (!hit) continue;
-
-          const fullMovie = database.getMovie(hit.id);
-          if (!fullMovie?.sourcePath) { skipped++; didMatch = true; break; }
-
-          const lang = extractLang(subtitlePath);
-          const videoBasename = path.basename(fullMovie.sourcePath, path.extname(fullMovie.sourcePath));
-          const videoDir = path.dirname(fullMovie.sourcePath);
-          const subtitleExt = path.extname(subtitlePath).toLowerCase();
-          const newFilename = lang ? `${videoBasename}.${lang}${subtitleExt}` : `${videoBasename}${subtitleExt}`;
-          const newPath = path.join(videoDir, newFilename);
-
-          let finalPath = subtitlePath;
-          if (subtitlePath !== newPath) {
-            try {
-              await fs.promises.copyFile(subtitlePath, newPath);
-              await fs.promises.unlink(subtitlePath);
-              finalPath = newPath;
-            } catch { /* keep original path if rename fails */ }
-          }
-
-          database.upsertSubtitle(hit.id, finalPath, lang || "unknown");
-          matched++;
-          didMatch = true;
-          break;
-        }
-
-        if (!didMatch) unmatched++;
-      }
-    }
-
-    return { total, matched, skipped, unmatched };
-  });
-
-  ipcMain.handle("movies:addFiles", async (): Promise<{ added: number; skipped: number }> => {
-    const VIDEO_EXTS = VIDEO_EXTENSIONS.map((ext) => ext.slice(1)); // strip leading dot for dialog filter
-    const result = await dialog.showOpenDialog(mainWindow!, {
-      title: "Add video files to library",
-      properties: ["openFile", "multiSelections"],
-      filters: [{ name: "Video Files", extensions: VIDEO_EXTS }],
-    });
-
-    if (result.canceled || result.filePaths.length === 0) {
-      return { added: 0, skipped: 0 };
-    }
-
-    return registerLocalFiles(database, result.filePaths);
-  });
-
-  ipcMain.handle("duplicates:resolve", async (_event, keepPath: string, deletePaths: string[], gentleUnlockedArg?: boolean): Promise<{ deleted: number; blocked: number }> => {
-    const gentleRoots = database.getRoots().gentle.map((r) => r.replace(/\\/g, "/"));
-    const isGentleFile = (p: string) => {
-      const normalized = p.replace(/\\/g, "/");
-      return gentleRoots.some((root) => normalized.startsWith(root));
-    };
-
-    let deleted = 0;
-    let blocked = 0;
-
-    for (const deletePath of deletePaths) {
-      // Block physical deletion of gentle-library files when gentle is locked
-      const gentle = isGentleFile(deletePath);
-      if (gentle && !gentleUnlocked && !gentleUnlockedArg) {
-        // Still remove DB record if present, but do NOT delete the file
-        const movieId = database.findMovieIdBySourcePath(deletePath);
-        if (movieId) database.deleteMovie(movieId);
-        blocked += 1;
-        continue;
-      }
-
-      const movieId = database.findMovieIdBySourcePath(deletePath);
-      if (movieId) database.deleteMovie(movieId);
-
-      try {
-        await fs.promises.unlink(deletePath);
-        deleted += 1;
-      } catch { /* already gone or locked */ }
-    }
-
-    return { deleted, blocked };
   });
 }
 

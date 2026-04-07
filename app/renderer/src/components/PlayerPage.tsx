@@ -1,6 +1,8 @@
-import type React from "react";
+import React, { useState, useEffect, useRef } from "react";
 import type { MovieRecord, OnlineSubtitleResult, PlayerSettings } from "../../../shared/contracts";
+import type { } from "react";
 import { formatTime } from "../utils";
+import { extractVideoIdCandidates } from "../../../shared/videoId";
 
 interface PlayerPageProps {
   // movie data
@@ -120,6 +122,40 @@ export function PlayerPage({
 }: PlayerPageProps) {
   const playerMovie = movies.find((m) => m.id === playerMovieId) ?? null;
   const allPlayerMovies = allMoviesPool.length > 0 ? allMoviesPool : movies;
+  const [videoHidden, setVideoHidden] = useState(false);
+  const [showDropdown, setShowDropdown] = useState(false);
+  const [closingDropdown, setClosingDropdown] = useState(false);
+  const dropdownTimer = useRef<number | null>(null);
+
+  // --- Subtitle search query state (auto-filled with videoId + title) ---
+  const [playerSubSearchQuery, setPlayerSubSearchQuery] = useState("");
+  useEffect(() => {
+    if (playerMovie) {
+      setPlayerSubSearchQuery(
+        [playerMovie.videoId, playerMovie.title].filter(Boolean).join(" ")
+      );
+    }
+  }, [playerMovie]);
+
+  useEffect(() => {
+    if (playerShowMovieList) {
+      // open immediately
+      if (dropdownTimer.current) { window.clearTimeout(dropdownTimer.current); dropdownTimer.current = null; }
+      setClosingDropdown(false);
+      setShowDropdown(true);
+    } else {
+      // trigger exit animation then unmount
+      setClosingDropdown(true);
+      dropdownTimer.current = window.setTimeout(() => {
+        setShowDropdown(false);
+        setClosingDropdown(false);
+        dropdownTimer.current = null;
+      }, 260);
+    }
+    return () => {
+      if (dropdownTimer.current) { window.clearTimeout(dropdownTimer.current); dropdownTimer.current = null; }
+    };
+  }, [playerShowMovieList]);
 
   return (
     <section className="page player-page" ref={playerContainerRef}>
@@ -134,6 +170,21 @@ export function PlayerPage({
           </span>
         </div>
         <div className="player-topbar-actions">
+          <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+            <button className="ghost-button" type="button" onClick={async () => {
+              if (allPlayerMovies.length === 0) return;
+              // enable autoplay next and start from first
+              setPlayerSettings((s) => ({ ...s, autoPlayNext: true }));
+              await loadMovieIntoPlayer(allPlayerMovies[0]);
+              if (videoRef.current) { void videoRef.current.play().catch(() => {}); }
+            }}>▶ All</button>
+            <button className="ghost-button" type="button" onClick={() => {
+              const next = !playerMuted;
+              setPlayerMuted(next);
+              if (videoRef.current) videoRef.current.muted = next;
+            }}>{playerMuted ? "Unmute All" : "Mute All"}</button>
+            <button className="ghost-button" type="button" onClick={() => setVideoHidden((v) => !v)}>{videoHidden ? "Show Video" : "Hide Video"}</button>
+          </div>
           <button
             className={`ghost-button${playerShowSubPanel ? " active" : ""}`}
             onClick={() => setPlayerShowSubPanel((v) => !v)}
@@ -152,8 +203,8 @@ export function PlayerPage({
             >
               ≡ Movies
             </button>
-            {playerShowMovieList && (
-              <div className="player-movie-dropdown">
+            {showDropdown && (
+              <div className={`player-movie-dropdown ${closingDropdown ? "exit" : "enter"}`}>
                 {playerHoveredMovieId && (() => {
                   const hm = allPlayerMovies.find((x) => x.id === playerHoveredMovieId);
                   return hm?.posterUrl ? (
@@ -185,14 +236,18 @@ export function PlayerPage({
         </div>
       </div>
 
-      <div className="player-body">
+        <div className="player-body">
         {/* Video */}
         <div className="player-video-wrap" onClick={() => {
           if (!videoRef.current) return;
           if (playerPlaying) { videoRef.current.pause(); setPlayerPlaying(false); }
           else { void videoRef.current.play(); setPlayerPlaying(true); }
         }}>
-          {playerFileUrl ? (
+          {videoHidden ? (
+            <div className="player-empty">
+              <p>Video hidden</p>
+            </div>
+          ) : playerFileUrl ? (
             <video
               ref={videoRef}
               className="player-video"
@@ -412,7 +467,8 @@ export function PlayerPage({
 
             <div className="player-sub-divider">Online — SubtitleCat</div>
 
-            <div className="player-sub-search-row">
+
+            <div className="player-sub-search-row" style={{ gap: 8, display: 'flex', flexDirection: 'row', alignItems: 'center' }}>
               <select
                 className="player-sub-lang-select"
                 value={playerSubTargetLang}
@@ -434,28 +490,76 @@ export function PlayerPage({
                 <option value="it">Italian</option>
                 <option value="all">All languages</option>
               </select>
+              <input
+                className="player-sub-search-input"
+                type="text"
+                style={{ flex: 1, minWidth: 0 }}
+                value={playerSubSearchQuery}
+                onChange={e => setPlayerSubSearchQuery(e.target.value)}
+                placeholder="Search by DVDID or title"
+              />
               <button
                 className="player-sub-search-btn"
                 type="button"
-                disabled={playerSubSearching || !playerMovie?.videoId}
+                disabled={playerSubSearching || !playerSubSearchQuery.trim()}
                 onClick={() => {
-                  if (playerMovie?.videoId) void handleSearchSubtitles(playerMovie.videoId);
+                  if (playerSubSearchQuery.trim()) void handleSearchSubtitles(playerSubSearchQuery.trim());
                 }}
               >
                 {playerSubSearching ? "Searching…" : "🔍 Search"}
               </button>
+              <button
+                className="player-btn"
+                type="button"
+                title="Add subtitle from file"
+                onClick={async () => {
+                  const input = document.createElement('input');
+                  input.type = 'file';
+                  input.accept = '.srt,.vtt,.ass,.ssa';
+                  input.onchange = async (e) => {
+                    const file = input.files?.[0];
+                    if (!file) return;
+                    const text = await file.text();
+                    // Try to guess language from filename
+                    const langMatch = file.name.match(/([a-z]{2,3})(?:[._-]|$)/i);
+                    const lang = langMatch ? langMatch[1] : 'und';
+                    applySubtitle(text, lang);
+                    setPlayerShowSubPanel(false);
+                  };
+                  input.click();
+                }}
+              >➕ Add Subtitle</button>
             </div>
 
             {!playerMovie?.videoId && (
               <p className="player-sub-hint">No DVD ID detected for this movie.</p>
             )}
+            {playerMovie && (() => {
+              // Offer alternate extracted candidates from filename/sourcePath
+              const stem = (playerMovie.sourcePath ?? "").split(/[\\/]/).pop() ?? "";
+              const basename = stem.replace(/\.[^/.]+$/, "");
+              const candidates = extractVideoIdCandidates(basename);
+              if (candidates.length === 0) return null;
+              return (
+                <div className="player-sub-candidates">
+                  <div className="player-sub-candidates-title">Detected ID candidates:</div>
+                  <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                    {candidates.map((c) => (
+                      <button key={c} className="ghost-button" type="button" onClick={() => { setPlayerSubHasSearched(false); setPlayerSubSearchQuery(c); void handleSearchSubtitles(c); }}>
+                        {c}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
             {playerSubSearching && (
               <p className="player-sub-hint">Searching SubtitleCat…</p>
             )}
-            {!playerSubSearching && playerSubtitles.length === 0 && playerMovie?.videoId && (
+            {!playerSubSearching && playerSubtitles.length === 0 && playerSubSearchQuery && (
               <p className="player-sub-hint">
                 {playerSubHasSearched
-                  ? `No results for "${playerMovie.videoId}".`
+                  ? `No results for "${playerSubSearchQuery}".`
                   : "Press Search to find subtitles."}
               </p>
             )}
@@ -484,4 +588,15 @@ export function PlayerPage({
       </div>
     </section>
   );
+// --- Add state for subtitle search query and initialize with videoId + title ---
+// (Insert this at the top of the component, after other useState declarations)
+//
+// const [playerSubSearchQuery, setPlayerSubSearchQuery] = React.useState("");
+// React.useEffect(() => {
+//   if (playerMovie) {
+//     setPlayerSubSearchQuery(
+//       [playerMovie.videoId, playerMovie.title].filter(Boolean).join(" ")
+//     );
+//   }
+// }, [playerMovie]);
 }

@@ -55,6 +55,8 @@ const api = {
     ipcRenderer.invoke("actress:getPhotos"),
   refreshActressPhotos: (): Promise<Record<string, string>> =>
     ipcRenderer.invoke("actress:refreshPhotos"),
+  actressRemovePhoto: (name: string): Promise<Record<string, string>> =>
+    ipcRenderer.invoke("actress:removePhoto", name),
   listAllMovies: (): Promise<MovieRecord[]> =>
     ipcRenderer.invoke("movies:listAll"),
   playerFetchSubtitles: (dvdId: string): Promise<OnlineSubtitleResult[]> =>
@@ -86,8 +88,6 @@ const api = {
     ipcRenderer.invoke("subtitle:removeDir", dir),
   scanSubtitleDirs: (): Promise<SubtitleScanResult> =>
     ipcRenderer.invoke("subtitle:scan"),
-  addVideoFiles: (): Promise<{ added: number; skipped: number }> =>
-    ipcRenderer.invoke("movies:addFiles"),
 };
 
 contextBridge.exposeInMainWorld("desktopApi", api);

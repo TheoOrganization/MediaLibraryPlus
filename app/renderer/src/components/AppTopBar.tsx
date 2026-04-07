@@ -12,7 +12,6 @@ interface AppTopBarProps {
   isScanning: boolean;
   onOpenScanOptions: (mode: LibraryMode) => void;
   onScanSaved: () => void;
-  onAddVideoFiles: () => void;
   onCancelScan: () => void;
   scanProgress: ScanProgress | null;
   scanStageLabel: string;
@@ -55,15 +54,7 @@ export function AppTopBar({
           >
             {isScanning ? "Scanning..." : "Choose folder and import"}
           </button>
-          <button
-            className="ghost-button"
-            disabled={isScanning}
-            onClick={onAddVideoFiles}
-            title="Add individual video files without moving them"
-            type="button"
-          >
-            ➕ Add video files
-          </button>
+          {/* Add video files button removed — scanning is the import flow */}
           {isScanning ? (
             <button
               className="scan-stop-btn"

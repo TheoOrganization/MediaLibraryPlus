@@ -30,6 +30,8 @@ export interface PlayerSettings {
   subtitleColor: string;
   autoPlayNext: boolean;
   rememberPosition: boolean;
+  videoFilterPreset: "none" | "vivid" | "warm" | "cool" | "mono" | "sepia";
+  videoFilterStrength: number;
 }
 
 export interface MovieRecord {
@@ -65,6 +67,7 @@ export interface AppShellState {
   version: string;
   platform: string;
   gentleUnlocked: boolean;
+  themeMode: "dark" | "light";
   roots: LibraryRoots;
   subtitleDirs: string[];
   starterPinHint: string;
@@ -136,7 +139,15 @@ export interface MetadataSettings {
   language: string;
   region: string;
   autoFetchWebPosters: boolean;
+  tmdbNonCommercialUse: boolean;
+  sourceProfile: MetadataSourceProfile;
 }
+
+export type MetadataSourceProfile =
+  | "auto"
+  | "adult-first"
+  | "mainstream-first"
+  | "local-only";
 
 export interface OrganizationSettings {
   normalPathTemplate: string;

@@ -2,7 +2,16 @@ import type React from "react";
 import type { LibraryMode, MovieRecord } from "../../../shared/contracts";
 import { MovieTile } from "./MovieTile";
 
-type SortMode = "actress" | "import-date" | "dvd-id" | "actress-age" | "recent-add" | "oldest" | "newest";
+type SortMode =
+  | "actress"
+  | "import-date"
+  | "dvd-id"
+  | "studio"
+  | "tag"
+  | "actress-age"
+  | "recent-add"
+  | "oldest"
+  | "newest";
 
 interface LibraryPageProps {
   movies: MovieRecord[];
@@ -15,7 +24,7 @@ interface LibraryPageProps {
   selectedMovieId: string | null;
   selectedIdSet: Set<string>;
   isScanning: boolean;
-  gridRef: React.RefObject<HTMLDivElement>;
+  gridRef: React.RefObject<HTMLDivElement | null>;
   handleGridMouseDown: (event: React.MouseEvent<HTMLDivElement>) => void;
   handleTileClick: (movie: MovieRecord, event: React.MouseEvent) => void;
   toggleSelected: (movieId: string) => void;
@@ -52,7 +61,7 @@ export function LibraryPage({
   PAGE_SIZE,
 }: LibraryPageProps) {
   return (
-    <section className="page">
+    <section className="page library-page">
       <div className="panel">
         <div className="panel-header">
           <div>
@@ -73,12 +82,14 @@ export function LibraryPage({
                 onChange={(e) => setSortMode(e.target.value as SortMode)}
               >
                 <option value="actress">1. Actress A–Z</option>
-                <option value="import-date">2. Import Date</option>
-                <option value="dvd-id">3. DVD ID</option>
-                <option value="actress-age">4. Actress Age</option>
-                <option value="recent-add">5. Recent Add</option>
-                <option value="oldest">6. Oldest</option>
-                <option value="newest">7. Newest</option>
+                <option value="studio">2. Studio</option>
+                <option value="tag">3. Tag</option>
+                <option value="import-date">4. Import Date</option>
+                <option value="dvd-id">5. DVD ID</option>
+                <option value="actress-age">6. Actress Age</option>
+                <option value="recent-add">7. Recent Add</option>
+                <option value="oldest">8. Oldest</option>
+                <option value="newest">9. Newest</option>
               </select>
             </div>
             <div className="zoom-control">

@@ -1,8 +1,9 @@
 import path from "node:path";
 import fs from "node:fs/promises";
-import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, shell, globalShortcut } from "electron";
 import { DatabaseClient } from "../database/database";
 import { moveMovieToMode } from "../services/fileService";
+import { buildTargetSubtitlePath } from "../services/libraryLayout";
 import { DEFAULT_SCAN_OPTIONS, scanLibraries, createCancelToken, type CancelToken } from "../services/libraryScanner";
 import { enrichMoviePoster } from "../services/metadataService";
 import type {
@@ -25,6 +26,28 @@ let mainWindow: BrowserWindow | null = null;
 let database: DatabaseClient;
 let gentleUnlocked = false;
 let activeScanToken: CancelToken | null = null;
+// Track the currently registered gentle shortcut
+let registeredGentleShortcut: string | null = null;
+let lastGentleToggleAt = 0;
+
+function broadcastGentleState(message: string): void {
+  mainWindow?.show();
+  mainWindow?.focus();
+  mainWindow?.webContents.send("gentle:unlockResult", {
+    ok: true,
+    message
+  });
+}
+
+function toggleGentleUnlocked(reason: string): boolean {
+  gentleUnlocked = !gentleUnlocked;
+  broadcastGentleState(
+    gentleUnlocked
+      ? `Gentle library enabled for this session (${reason}).`
+      : `Gentle library disabled for this session (${reason}).`
+  );
+  return gentleUnlocked;
+}
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -61,6 +84,31 @@ function createWindow(): void {
     // eslint-disable-next-line no-console
     console.error(`[renderer:CRASH] Reason=${details.reason} exitCode=${details.exitCode}`);
   });
+
+  // Register gentle mode unlock shortcut after window is ready
+  mainWindow.once("ready-to-show", () => {
+    registerGentleUnlockShortcut();
+  });
+}
+function registerGentleUnlockShortcut() {
+  if (!mainWindow) return;
+  // Unregister previous shortcut if any
+  if (registeredGentleShortcut) {
+    globalShortcut.unregister(registeredGentleShortcut);
+    registeredGentleShortcut = null;
+  }
+  const shortcut = database.getGentleShortcut().trim() || "Ctrl+Alt+D";
+  if (shortcut && shortcut.length > 0) {
+    const ok = globalShortcut.register(shortcut, async () => {
+      const now = Date.now();
+      if (now - lastGentleToggleAt < 350) {
+        return;
+      }
+      lastGentleToggleAt = now;
+      toggleGentleUnlocked("shortcut");
+    });
+    if (ok) registeredGentleShortcut = shortcut;
+  }
 }
 
 function buildShellState(): AppShellState {
@@ -68,6 +116,7 @@ function buildShellState(): AppShellState {
     version: app.getVersion(),
     platform: process.platform,
     gentleUnlocked,
+    themeMode: database.getThemeMode(),
     roots: database.getRoots(),
     starterPinHint: database.getStarterPinHint(),
     metadataSettings: database.getMetadataSettings(),
@@ -116,6 +165,18 @@ function resolveTargetMode(options: ScanAutomationOptions): LibraryMode {
   }
 
   return options.addToGentleModeLibrary ? "gentle" : "normal";
+}
+
+function normalizeRootList(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0);
+  }
+
+  if (typeof value === "string" && value.trim().length > 0) {
+    return [value];
+  }
+
+  return [];
 }
 
 function emptyPosterBackfillSummary(requested: number): PosterBackfillSummary {
@@ -240,13 +301,21 @@ async function fetchSubtitleCatResults(query: string): Promise<OnlineSubtitleRes
       const langMatch = line.match(/translated from ([A-Za-z]+)/i) || line.match(/alt=\"([A-Za-z ]{2,30})\"/i);
       const language = langMatch?.[1]?.trim() ?? "Unknown";
       const langCode = language.toLowerCase().slice(0, 2);
+      const downloadsMatch =
+        line.match(/(\d[\d,]*)\s*(?:downloads?|dl)\b/i) ||
+        line.match(/⬇\s*(\d[\d,]*)/i);
+      const downloads = downloadsMatch ? Number(downloadsMatch[1].replace(/,/g, "")) : 0;
 
       const id = `${langCode}-${results.length}`;
       if (!results.some((r) => r.downloadUrl === downloadUrl)) {
-        results.push({ id, title, language, languageCode: langCode, downloadUrl, downloads: 0 });
+        results.push({ id, title, language, languageCode: langCode, downloadUrl, downloads });
       }
     }
-    return results.slice(0, 30);
+    const normalizedQuery = q.toUpperCase();
+    return results
+      .filter((result) => result.title.toUpperCase().includes(normalizedQuery) || normalizedQuery.includes(result.title.toUpperCase()))
+      .sort((left, right) => right.downloads - left.downloads || left.title.localeCompare(right.title))
+      .slice(0, 30);
   }
   try {
     let results = await searchOnce(query);
@@ -260,6 +329,44 @@ async function fetchSubtitleCatResults(query: string): Promise<OnlineSubtitleRes
 }
 
 function registerHandlers(): void {
+    ipcMain.handle("settings:getGentleShortcut", async () => {
+      return database.getGentleShortcut();
+    });
+
+  ipcMain.handle("settings:setGentleShortcut", async (_event, shortcut: string) => {
+    database.setGentleShortcut(shortcut);
+    registerGentleUnlockShortcut();
+    return true;
+  });
+
+  ipcMain.handle("gentle:toggle", async () => {
+    toggleGentleUnlocked("button");
+    return buildShellState();
+  });
+
+  ipcMain.handle("settings:verifyGentlePin", async (_event, pin: string) => {
+    const ok = database.verifyGentlePin(pin);
+    const message = ok
+      ? "Gentle library unlocked with PIN."
+      : "Incorrect PIN.";
+
+    if (ok) {
+      gentleUnlocked = true;
+      broadcastGentleState(message);
+    }
+
+    return { ok, message };
+  });
+
+  ipcMain.handle("settings:getThemeMode", async () => {
+    return database.getThemeMode();
+  });
+
+  ipcMain.handle("settings:setThemeMode", async (_event, themeMode: "dark" | "light") => {
+    database.setThemeMode(themeMode);
+    return buildShellState();
+  });
+
   ipcMain.handle("app:getState", async () => buildShellState());
 
   ipcMain.handle("settings:saveMetadata", async (_event, settings: MetadataSettings) => {
@@ -334,7 +441,12 @@ function registerHandlers(): void {
     const currentRoots = database.getRoots();
     const nextRoots = {
       ...currentRoots,
-      [targetMode]: Array.from(new Set([...currentRoots[targetMode], ...result.filePaths]))
+      [targetMode]: Array.from(
+        new Set([
+          ...normalizeRootList(currentRoots[targetMode]),
+          ...result.filePaths
+        ])
+      )
     };
     database.setRoots(nextRoots);
 
@@ -383,7 +495,12 @@ function registerHandlers(): void {
     const currentRoots = database.getRoots();
     const nextRoots = {
       ...currentRoots,
-      [mode]: Array.from(new Set([...currentRoots[mode], ...result.filePaths]))
+      [mode]: Array.from(
+        new Set([
+          ...normalizeRootList(currentRoots[mode]),
+          ...result.filePaths
+        ])
+      )
     };
     database.setRoots(nextRoots);
 
@@ -424,7 +541,12 @@ function registerHandlers(): void {
       const roots = database.getRoots();
       database.setRoots({
         ...roots,
-        [mode]: [...roots[mode], ...result.filePaths]
+        [mode]: Array.from(
+          new Set([
+            ...normalizeRootList(roots[mode]),
+            ...result.filePaths
+          ])
+        )
       });
     }
 
@@ -503,23 +625,20 @@ function registerHandlers(): void {
     }
   );
 
-  ipcMain.handle("auth:unlockGentle", async (_event, pin: string) => {
-    if (!database.verifyGentlePin(pin)) {
-      return {
-        ok: false,
-        message: "Incorrect PIN."
-      };
-    }
-
-    gentleUnlocked = true;
-    return {
-      ok: true,
-      message: "Gentle library unlocked for this session."
-    };
-  });
-
   ipcMain.handle("actress:getPhotos", async () => {
     return database.getAllActressPhotos();
+  });
+
+  ipcMain.handle("actress:getRegions", async () => {
+    return database.getActressRegions();
+  });
+
+  ipcMain.handle("actress:getRegion", async (_event, name: string) => {
+    return database.getActressRegion(name);
+  });
+
+  ipcMain.handle("actress:listPhotos", async (_event, name: string) => {
+    return database.getActressPhotos(name);
   });
 
   ipcMain.handle("actress:refreshPhotos", async () => {
@@ -552,12 +671,23 @@ function registerHandlers(): void {
     const picked = result.filePaths[0];
     const normalized = picked.replace(/\\/g, "/");
     const url = `file:///${normalized}`;
+    database.addActressPhoto(name, url);
     database.setActressPhoto(name, url);
     return database.getAllActressPhotos();
   });
 
-  ipcMain.handle("actress:removePhoto", async (_event, name: string) => {
-    database.deleteActressPhoto(name);
+  ipcMain.handle("actress:setRegion", async (_event, name: string, region: string) => {
+    database.setActressRegion(name, region);
+    return database.getActressRegions();
+  });
+
+  ipcMain.handle("actress:removePhoto", async (_event, name: string, photoUrl?: string) => {
+    database.removeActressPhoto(name, photoUrl);
+    return database.getAllActressPhotos();
+  });
+
+  ipcMain.handle("actress:setPrimaryPhoto", async (_event, name: string, photoUrl: string) => {
+    database.setPrimaryActressPhoto(name, photoUrl);
     return database.getAllActressPhotos();
   });
 
@@ -579,6 +709,35 @@ function registerHandlers(): void {
     }
   });
 
+  ipcMain.handle(
+    "player:installSubtitle",
+    async (_event, movieId: string, language: string, content: string): Promise<string> => {
+      const movie = database.getMovie(movieId);
+      if (!movie) {
+        throw new Error("Movie not found.");
+      }
+
+      const targetPath = buildTargetSubtitlePath({
+        directory: movie.folderPath,
+        title: movie.title,
+        year: movie.year,
+        videoId: movie.videoId,
+        actresses: movie.actresses,
+        modelName: movie.videoId?.split("-")[0] ?? null,
+        language,
+        extension: ".srt",
+        subtitleCount: Math.max(movie.subtitles.length + 1, 1),
+        resolveLongPath: true,
+        organizationSettings: database.getOrganizationSettings()
+      });
+
+      await fs.mkdir(path.dirname(targetPath), { recursive: true });
+      await fs.writeFile(targetPath, content, "utf8");
+      database.upsertSubtitle(movieId, targetPath, language);
+      return targetPath;
+    }
+  );
+
   ipcMain.handle("player:getSettings", () => {
     return database.getPlayerSettings();
   });
@@ -598,7 +757,13 @@ function registerHandlers(): void {
 app.commandLine.appendSwitch("disable-gpu-shader-disk-cache");
 app.commandLine.appendSwitch("disable-http-cache");
 
+const userDataOverride = process.env.MLA_USER_DATA_DIR?.trim();
+if (userDataOverride) {
+  app.setPath("userData", path.resolve(userDataOverride));
+}
+
 app.whenReady().then(() => {
+
   const databasePath = path.join(app.getPath("userData"), "mla-plus.db");
   database = new DatabaseClient(databasePath);
   registerHandlers();
@@ -619,4 +784,8 @@ app.on("window-all-closed", () => {
 
 app.on("before-quit", () => {
   database?.close();
+  if (registeredGentleShortcut) {
+    globalShortcut.unregister(registeredGentleShortcut);
+    registeredGentleShortcut = null;
+  }
 });

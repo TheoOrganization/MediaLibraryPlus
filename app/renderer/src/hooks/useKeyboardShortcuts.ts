@@ -11,7 +11,6 @@ interface UseKeyboardShortcutsOptions {
   setActivePage: (page: AppPage) => void;
   setContextMenu: (v: null) => void;
   setShowScanOptionsPrompt: (v: boolean) => void;
-  setShowPinPrompt: (v: boolean) => void;
   setPlayerShowSubPanel: (v: boolean) => void;
   setPlayerShowMovieList: (v: boolean) => void;
   setPlayerPlaying: (v: boolean) => void;
@@ -34,7 +33,6 @@ export function useKeyboardShortcuts({
   setActivePage,
   setContextMenu,
   setShowScanOptionsPrompt,
-  setShowPinPrompt,
   setPlayerShowSubPanel,
   setPlayerShowMovieList,
   setPlayerPlaying,
@@ -73,7 +71,6 @@ export function useKeyboardShortcuts({
       if (e.key === "Escape") {
         setContextMenu(null);
         setShowScanOptionsPrompt(false);
-        setShowPinPrompt(false);
         setPlayerShowSubPanel(false);
         setPlayerShowMovieList(false);
         return;

@@ -9,6 +9,9 @@ interface ActressEntry {
   movieIds: string[];
   inferred: boolean;
   modes: LibraryMode[];
+  studio: string;
+  tag: string;
+  region: string;
 }
 
 interface ActressesPageProps {
@@ -19,6 +22,8 @@ interface ActressesPageProps {
   changeActressGridCols: (cols: number) => void;
   actressModeFilter: "all" | LibraryMode;
   setActressModeFilter: (mode: "all" | LibraryMode) => void;
+  actressSortMode: "count" | "studio" | "tag";
+  setActressSortMode: (mode: "count" | "studio" | "tag") => void;
   isRefreshingActressPhotos: boolean;
   setIsRefreshingActressPhotos: (v: boolean) => void;
   actressPhotos: Record<string, string>;
@@ -30,8 +35,27 @@ interface ActressesPageProps {
   setActivePage: (page: AppPage) => void;
   setContextMenu: (menu: { movie: MovieRecord; x: number; y: number } | null) => void;
   setActressContextMenu: (menu: { name: string; x: number; y: number } | null) => void;
+  selectedActressPhotos: string[];
+  selectedActressRegion: string;
+  setSelectedActressRegion: (value: string) => void;
+  onAddActressPhoto: (name: string) => Promise<void>;
+  onRemoveActressPhoto: (name: string, photoUrl?: string) => Promise<void>;
+  onSetPrimaryActressPhoto: (name: string, photoUrl: string) => Promise<void>;
+  onSaveActressRegion: (name: string, region: string) => Promise<void>;
   onRefreshActressPhotos: () => Promise<void>;
 }
+
+const REGION_OPTIONS = [
+  "Japan",
+  "Chinese",
+  "America",
+  "Spain",
+  "Korea",
+  "France",
+  "Germany",
+  "Italy",
+  "Unknown",
+];
 
 export function ActressesPage({
   actressDirectory,
@@ -41,6 +65,8 @@ export function ActressesPage({
   changeActressGridCols,
   actressModeFilter,
   setActressModeFilter,
+  actressSortMode,
+  setActressSortMode,
   isRefreshingActressPhotos,
   allMoviesPool,
   movies,
@@ -49,6 +75,13 @@ export function ActressesPage({
   setActivePage,
   setContextMenu,
   setActressContextMenu,
+  selectedActressPhotos,
+  selectedActressRegion,
+  setSelectedActressRegion,
+  onAddActressPhoto,
+  onRemoveActressPhoto,
+  onSetPrimaryActressPhoto,
+  onSaveActressRegion,
   onRefreshActressPhotos,
 }: ActressesPageProps) {
   const activeActressEntry = selectedActress
@@ -62,21 +95,19 @@ export function ActressesPage({
 
   if (selectedActress && activeActressEntry) {
     return (
-      <section className="page">
-        <div className="panel">
+      <section className="page actresses-page">
+        <div className="panel actresses-detail-panel">
           <div className="panel-header">
-            <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
+            <div className="actress-detail-hero">
               <button
                 className="ghost-button"
                 onClick={() => setSelectedActress(null)}
-                style={{ fontSize: "1.2rem", padding: "0.25rem 0.6rem" }}
                 type="button"
               >
                 ← Back
               </button>
               <div
                 className="actress-avatar"
-                style={{ width: 64, height: 64, flexShrink: 0, position: "relative" }}
               >
                 {activeActressEntry.posterUrl ? (
                   <img
@@ -85,7 +116,7 @@ export function ActressesPage({
                     src={activeActressEntry.posterUrl}
                   />
                 ) : (
-                  <div className="actress-avatar-fallback" style={{ fontSize: "1.4rem" }}>
+                  <div className="actress-avatar-fallback actress-avatar-fallback-detail">
                     {activeActressEntry.name
                       .split(" ")
                       .map((w) => w[0])
@@ -95,17 +126,83 @@ export function ActressesPage({
                   </div>
                 )}
               </div>
-              <div>
+              <div className="actress-detail-copy">
                 <p className="eyebrow">Actress</p>
                 <h3 style={{ margin: 0 }}>{activeActressEntry.name}</h3>
-                <span className="actress-count">
+                <span className="actress-count actress-count-strong">
                   {activeActressEntry.count} title{activeActressEntry.count !== 1 ? "s" : ""} in library
                 </span>
+                <div className="actress-detail-chips">
+                  <span>{activeActressEntry.region}</span>
+                  <span>{activeActressEntry.studio}</span>
+                  <span>{activeActressEntry.tag}</span>
+                  <span>{activeActressEntry.modes.join(" · ")}</span>
+                </div>
+                <label className="form-field actress-region-field">
+                  <span>Region</span>
+                  <input
+                    className="search-input"
+                    list="actress-region-options"
+                    onChange={(event) => setSelectedActressRegion(event.target.value)}
+                    placeholder="Japan, Chinese, America..."
+                    type="text"
+                    value={selectedActressRegion}
+                  />
+                  <datalist id="actress-region-options">
+                    {REGION_OPTIONS.map((region) => (
+                      <option key={region} value={region} />
+                    ))}
+                  </datalist>
+                </label>
+                <div className="inline-actions">
+                  <button
+                    className="primary-button"
+                    onClick={() => void onSaveActressRegion(activeActressEntry.name, selectedActressRegion)}
+                    type="button"
+                  >
+                    Save region
+                  </button>
+                </div>
               </div>
             </div>
+            <div className="inline-actions">
+              <button
+                className="secondary-button"
+                onClick={() => void onAddActressPhoto(activeActressEntry.name)}
+                type="button"
+              >
+                Add photo
+              </button>
+              <button
+                className="ghost-button"
+                onClick={() => void onRemoveActressPhoto(activeActressEntry.name)}
+                type="button"
+              >
+                Remove all photos
+              </button>
+            </div>
           </div>
+          {selectedActressPhotos.length > 0 && (
+            <div className="actress-gallery">
+              {selectedActressPhotos.map((photoUrl, index) => (
+                <button
+                  className={`actress-gallery-item${index === 0 ? " primary" : ""}`}
+                  key={`${photoUrl}:${index}`}
+                  onClick={() => void onSetPrimaryActressPhoto(activeActressEntry.name, photoUrl)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    void onRemoveActressPhoto(activeActressEntry.name, photoUrl);
+                  }}
+                  title={index === 0 ? "Primary photo" : "Click to set as primary. Right-click to remove."}
+                  type="button"
+                >
+                  <img alt={`${activeActressEntry.name} ${index + 1}`} src={photoUrl} />
+                </button>
+              ))}
+            </div>
+          )}
           <div
-            className="movie-grid"
+            className="movie-grid actress-title-grid"
             style={{ "--cols": 4, marginTop: "1rem" } as React.CSSProperties}
           >
             {actressMovies.map((movie) => (
@@ -131,8 +228,8 @@ export function ActressesPage({
   }
 
   return (
-    <section className="page">
-      <div className="panel">
+    <section className="page actresses-page">
+      <div className="panel actresses-overview-panel">
         <div className="panel-header">
           <div>
             <p className="eyebrow">Actress profiles</p>
@@ -142,6 +239,18 @@ export function ActressesPage({
             </h3>
           </div>
           <div className="actress-zoom-bar">
+            <div className="columns-control">
+              <span>Sort</span>
+              <select
+                className="filter-select"
+                value={actressSortMode}
+                onChange={(e) => setActressSortMode(e.target.value as "count" | "studio" | "tag")}
+              >
+                <option value="count">1. Most titles</option>
+                <option value="studio">2. Studio</option>
+                <option value="tag">3. Tag</option>
+              </select>
+            </div>
             <button
               className="actress-zoom-btn"
               disabled={actressGridCols >= 9}
@@ -170,6 +279,20 @@ export function ActressesPage({
           >
             {isRefreshingActressPhotos ? "Fetching photos…" : "🔄 Refresh photos"}
           </button>
+        </div>
+        <div className="actress-summary-strip">
+          <div>
+            <strong>{allMoviesPool.length || movies.length}</strong>
+            <span>All titles</span>
+          </div>
+          <div>
+            <strong>{(allMoviesPool.length > 0 ? allMoviesPool : movies).filter((m) => m.libraryMode === "normal").length}</strong>
+            <span>Normal mode</span>
+          </div>
+          <div>
+            <strong>{(allMoviesPool.length > 0 ? allMoviesPool : movies).filter((m) => m.libraryMode === "gentle").length}</strong>
+            <span>Gentle mode</span>
+          </div>
         </div>
         {/* Mode filter tabs */}
         <div className="actress-mode-tabs">
@@ -237,6 +360,9 @@ export function ActressesPage({
                       {actress.count} title{actress.count !== 1 ? "s" : ""}
                       {actress.inferred ? " · 📁" : ""}
                     </span>
+                    <span className="actress-count actress-meta-line">{actress.region}</span>
+                    <span className="actress-count actress-meta-line">{actress.studio}</span>
+                    <span className="actress-count actress-meta-line">{actress.tag}</span>
                   </div>
                 </div>
               </button>

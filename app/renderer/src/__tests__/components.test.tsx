@@ -1,8 +1,10 @@
+import React from "react";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { PosterVisual } from "../components/PosterVisual";
 import { SamplePosterCard } from "../components/SamplePosterCard";
 import { ScanToast } from "../components/ScanToast";
+import { AppTopBar } from "../components/AppTopBar";
 import { PinPromptDialog } from "../components/PinPromptDialog";
 import { ContextMenu } from "../components/ContextMenu";
 import { DuplicateResolutionModal } from "../components/DuplicateResolutionModal";
@@ -262,10 +264,52 @@ describe("ScanToast", () => {
 });
 
 // ---------------------------------------------------------------------------
+// AppTopBar
+// ---------------------------------------------------------------------------
+describe("AppTopBar", () => {
+  it("shows the gentle status indicator in locked state", () => {
+    render(
+      <AppTopBar
+        searchInput=""
+        onSearchChange={() => {}}
+        isScanning={false}
+        onOpenScanOptions={() => {}}
+        onCancelScan={() => {}}
+        gentleUnlocked={false}
+        scanProgress={null}
+        scanStageLabel="Idle"
+        lastScanSummaryInvalidFiles={[]}
+        getRejectedStatusLabel={() => "Invalid"}
+      />
+    );
+    expect(screen.getByText(/gentle off/i)).toBeInTheDocument();
+    expect(screen.getByText(/ctrl\+alt\+d/i)).toBeInTheDocument();
+  });
+
+  it("shows the gentle status indicator in unlocked state", () => {
+    render(
+      <AppTopBar
+        searchInput=""
+        onSearchChange={() => {}}
+        isScanning={false}
+        onOpenScanOptions={() => {}}
+        onCancelScan={() => {}}
+        gentleUnlocked={true}
+        scanProgress={null}
+        scanStageLabel="Idle"
+        lastScanSummaryInvalidFiles={[]}
+        getRejectedStatusLabel={() => "Invalid"}
+      />
+    );
+    expect(screen.getByText(/gentle on/i)).toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
 // PinPromptDialog
 // ---------------------------------------------------------------------------
 describe("PinPromptDialog", () => {
-  it("renders the unlock heading", () => {
+  it("renders the PIN prompt shell", () => {
     render(
       <PinPromptDialog
         pinInput=""
@@ -274,7 +318,7 @@ describe("PinPromptDialog", () => {
         onClose={() => {}}
       />
     );
-    expect(screen.getByText(/gentle mode/i)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Enter PIN")).toBeInTheDocument();
   });
 
   it("renders the PIN input", () => {

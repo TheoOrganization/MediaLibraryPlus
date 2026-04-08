@@ -16,6 +16,12 @@ import type {
 declare global {
   interface Window {
     desktopApi: {
+      getGentleShortcut: () => Promise<string>;
+      setGentleShortcut: (shortcut: string) => Promise<boolean>;
+      toggleGentleMode: () => Promise<AppShellState>;
+      verifyGentlePin: (pin: string) => Promise<{ ok: boolean; message: string }>;
+      getThemeMode: () => Promise<"dark" | "light">;
+      setThemeMode: (themeMode: "dark" | "light") => Promise<AppShellState>;
       getAppState: () => Promise<AppShellState>;
       saveMetadataSettings: (settings: MetadataSettings) => Promise<AppShellState>;
       saveOrganizationSettings: (settings: OrganizationSettings) => Promise<AppShellState>;
@@ -34,17 +40,23 @@ declare global {
       addLibraryRoot: (mode: LibraryMode) => Promise<AppShellState>;
       moveMovie: (movieId: string, mode: LibraryMode) => Promise<MovieRecord>;
       moveMovies: (movieIds: string[], mode: LibraryMode) => Promise<MovieRecord[]>;
-      unlockGentle: (pin: string) => Promise<{ ok: boolean; message: string }>;
       getActressPhotos: () => Promise<Record<string, string>>;
+      getActressRegions: () => Promise<Record<string, string>>;
+      getActressRegion: (name: string) => Promise<string | null>;
       refreshActressPhotos: () => Promise<Record<string, string>>;
       actressSetPhoto: (name: string) => Promise<Record<string, string>>;
-      actressRemovePhoto: (name: string) => Promise<Record<string, string>>;
+      actressRemovePhoto: (name: string, photoUrl?: string) => Promise<Record<string, string>>;
+      actressListPhotos: (name: string) => Promise<string[]>;
+      actressSetPrimaryPhoto: (name: string, photoUrl: string) => Promise<Record<string, string>>;
+      actressSetRegion: (name: string, region: string) => Promise<Record<string, string>>;
       playerFetchSubtitles: (dvdId: string) => Promise<OnlineSubtitleResult[]>;
       playerDownloadSubtitle: (url: string) => Promise<string | null>;
+      playerInstallSubtitle: (movieId: string, language: string, content: string) => Promise<string>;
       playerGetSettings: () => Promise<PlayerSettings>;
       playerSaveSettings: (settings: PlayerSettings) => Promise<PlayerSettings>;
       playerGetFileUrl: (filePath: string) => Promise<string>;
       onScanProgress: (handler: (progress: ScanProgress) => void) => () => void;
+      onGentleUnlockResult: (handler: (result: { ok: boolean; message: string }) => void) => () => void;
       resolveDuplicate: (keepPath: string, deletePaths: string[], gentleUnlocked?: boolean) => Promise<{ deleted: number; blocked: number }>;
       addSubtitleDir: () => Promise<AppShellState>;
       removeSubtitleDir: (dir: string) => Promise<AppShellState>;

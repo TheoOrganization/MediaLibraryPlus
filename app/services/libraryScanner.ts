@@ -5,7 +5,7 @@ import { probeVideoFile, runFfmpeg } from "./ffmpegService";
 import {
   enrichMoviePoster,
   enrichActressPhotos,
-  fetchOnlineMovieMetadataByVideoId,
+  resolveOnlineMovieMetadata,
   type OnlineMovieMetadata
 } from "./metadataService";
 import {
@@ -18,6 +18,7 @@ import { moveFile } from "./fileService";
 import type {
   DuplicateFile,
   DuplicateGroup,
+  MetadataSettings,
   LibraryMode,
   LibraryRoots,
   OrganizationSettings,
@@ -287,7 +288,11 @@ export async function scanLibraries(
       try {
         const onlineMetadata = await resolveOnlineImportMetadata(
           candidate.mode,
-          candidate.parsed.videoId
+          candidate.parsed.videoId,
+          candidate.parsed.title,
+          candidate.parsed.year,
+          candidate.videoFile,
+          metadataSettings
         );
         const actresses = onlineMetadata?.actresses ?? [];
 
@@ -587,22 +592,20 @@ async function applyProcessingOptions(params: {
     currentSubtitles = movedSubtitles;
   }
 
-  if (params.libraryMode === "gentle" && needsOrganizedPlacement) {
-    try {
-      await writeMovieNfo({
-        directory: currentFolderPath,
-        libraryMode: params.libraryMode,
-        title: params.title,
-        year: params.year,
-        videoId: params.videoId,
-        actresses: params.actresses,
-        modelName: params.modelName,
-        sourcePath: currentVideoPath,
-        organizationSettings: params.organizationSettings
-      });
-    } catch (error) {
-      warnings.push(`NFO write failed: ${formatError(error)}`);
-    }
+  try {
+    await writeMovieNfo({
+      directory: currentFolderPath,
+      libraryMode: params.libraryMode,
+      title: params.title,
+      year: params.year,
+      videoId: params.videoId,
+      actresses: params.actresses,
+      modelName: params.modelName,
+      sourcePath: currentVideoPath,
+      organizationSettings: params.organizationSettings
+    });
+  } catch (error) {
+    warnings.push(`NFO write failed: ${formatError(error)}`);
   }
 
   await cleanupDirectory(originalVideoDirectory);
@@ -722,6 +725,17 @@ async function validateCandidateBeforeImport(
       ok: false,
       status: probeResult.status ?? "invalid",
       reason: probeResult.reason ?? "The media probe rejected this file."
+    };
+  }
+
+  if (
+    typeof probeResult.durationSeconds === "number" &&
+    probeResult.durationSeconds < 20 * 60
+  ) {
+    return {
+      ok: false,
+      status: "incomplete",
+      reason: "File is shorter than 20 minutes and does not meet the completed-file import rule."
     };
   }
 
@@ -849,14 +863,35 @@ function parseMetadata(stem: string): ParsedMetadata {
 
 async function resolveOnlineImportMetadata(
   mode: LibraryMode,
-  videoId: string | null
+  videoId: string | null,
+  title: string,
+  year: number | null,
+  sourcePath: string,
+  metadataSettings: MetadataSettings
 ): Promise<OnlineMovieMetadata | null> {
-  if (mode !== "gentle" || !videoId) {
-    return null;
-  }
-
   try {
-    return await fetchOnlineMovieMetadataByVideoId(videoId);
+    return await resolveOnlineMovieMetadata(
+      {
+        title,
+        year,
+        videoId,
+        sourcePath
+      },
+      metadataSettings,
+      {
+        progress: {
+          stage: "processing",
+          mode,
+          currentRoot: null,
+          currentFile: sourcePath,
+          processedFiles: 0,
+          totalFiles: 0,
+          imported: 0,
+          skipped: 0,
+          message: "Resolving metadata"
+        }
+      }
+    );
   } catch {
     return null;
   }

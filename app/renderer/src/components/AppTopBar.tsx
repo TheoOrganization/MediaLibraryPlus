@@ -11,8 +11,8 @@ interface AppTopBarProps {
   onSearchChange: (value: string) => void;
   isScanning: boolean;
   onOpenScanOptions: (mode: LibraryMode) => void;
-  onScanSaved: () => void;
   onCancelScan: () => void;
+  gentleUnlocked: boolean;
   scanProgress: ScanProgress | null;
   scanStageLabel: string;
   lastScanSummaryInvalidFiles: InvalidFileEntry[];
@@ -24,9 +24,8 @@ export function AppTopBar({
   onSearchChange,
   isScanning,
   onOpenScanOptions,
-  onScanSaved,
-  onAddVideoFiles,
   onCancelScan,
+  gentleUnlocked,
   scanProgress,
   scanStageLabel,
   lastScanSummaryInvalidFiles,
@@ -52,9 +51,8 @@ export function AppTopBar({
             onClick={() => onOpenScanOptions("normal")}
             type="button"
           >
-            {isScanning ? "Scanning..." : "Choose folder and import"}
+            {isScanning ? "Scanning..." : "Scan library"}
           </button>
-          {/* Add video files button removed — scanning is the import flow */}
           {isScanning ? (
             <button
               className="scan-stop-btn"
@@ -64,16 +62,13 @@ export function AppTopBar({
             >
               ⏹ Stop scan
             </button>
-          ) : (
-            <button
-              className="ghost-button"
-              onClick={onScanSaved}
-              title="Scan saved folders (F5)"
-              type="button"
-            >
-              ▶ Scan saved folders
-            </button>
-          )}
+          ) : null}
+          <span
+            className={gentleUnlocked ? "monitor-status active" : "monitor-status"}
+            title="Toggle Gentle mode with Ctrl+Alt+D"
+          >
+            Gentle {gentleUnlocked ? "on" : "off"} · Ctrl+Alt+D
+          </span>
         </div>
       </header>
 

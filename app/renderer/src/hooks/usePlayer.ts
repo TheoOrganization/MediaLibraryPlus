@@ -14,9 +14,10 @@ interface UsePlayerOptions {
   movies: MovieRecord[];
   /** Full movie pool for actress directory — preferred playlist source */
   allMoviesPool: MovieRecord[];
+  onSubtitleInstalled?: () => Promise<void> | void;
 }
 
-export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOptions) {
+export function usePlayer({ desktopApi, movies, allMoviesPool, onSubtitleInstalled }: UsePlayerOptions) {
   // ── Refs ──────────────────────────────────────────────────────────────────
   const videoRef = useRef<HTMLVideoElement>(null);
   const playerContainerRef = useRef<HTMLDivElement>(null);
@@ -31,6 +32,8 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
     subtitleColor: "#ffffff",
     autoPlayNext: false,
     rememberPosition: true,
+    videoFilterPreset: "none",
+    videoFilterStrength: 50,
   });
   const moviesRef = useRef<MovieRecord[]>(movies);
   moviesRef.current = movies;
@@ -79,6 +82,8 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
     subtitleColor: "#ffffff",
     autoPlayNext: false,
     rememberPosition: true,
+    videoFilterPreset: "none",
+    videoFilterStrength: 50,
   });
   const [playerShowMovieList, setPlayerShowMovieList] = useState(false);
   const [playerHoveredMovieId, setPlayerHoveredMovieId] = useState<string | null>(null);
@@ -195,7 +200,17 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
     try {
       const content = await desktopApi.playerDownloadSubtitle(sub.downloadUrl);
       if (content) {
+        const currentMovie =
+          allMoviesPoolRef.current.find((movie) => movie.id === playerMovieIdRef.current) ??
+          moviesRef.current.find((movie) => movie.id === playerMovieIdRef.current) ??
+          null;
+        const installedPath = currentMovie
+          ? await desktopApi.playerInstallSubtitle(currentMovie.id, sub.languageCode || "und", content)
+          : null;
         applySubtitle(content, sub.languageCode || "und");
+        if (installedPath && currentMovie) {
+          await onSubtitleInstalled?.();
+        }
         setPlayerShowSubPanel(false);
       }
     } catch { /* ignore */ }
@@ -213,17 +228,40 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
       const filtered =
         playerSubTargetLang === "all"
           ? all
-          : all.filter(
-              (s) =>
-                s.languageCode === playerSubTargetLang ||
-                s.languageCode.startsWith(playerSubTargetLang + "-") ||
-                s.language.toLowerCase() === playerSubTargetLang ||
-                s.language.toLowerCase().startsWith(playerSubTargetLang + " ")
-            );
-      setPlayerSubtitles(filtered);
+          : all.filter((subtitle) => matchesTargetLanguage(subtitle));
+      setPlayerSubtitles(filtered.sort((left, right) => right.downloads - left.downloads || left.title.localeCompare(right.title)));
     } catch { /* ignore */ }
     setPlayerSubHasSearched(true);
     setPlayerSubSearching(false);
+  }
+
+  function matchesTargetLanguage(subtitle: OnlineSubtitleResult): boolean {
+    const language = subtitle.language.toLowerCase();
+    const code = subtitle.languageCode.toLowerCase();
+    const target = playerSubTargetLang.toLowerCase();
+
+    if (target === "all") {
+      return true;
+    }
+
+    if (target === "zh-hans") {
+      return code === "zh" || language.includes("simplified") || language.includes("chinese simplified");
+    }
+
+    if (target === "zh-hant") {
+      return code === "zh" || language.includes("traditional") || language.includes("chinese traditional");
+    }
+
+    if (target === "zh") {
+      return code === "zh" || language.includes("chinese");
+    }
+
+    return (
+      code === target ||
+      code.startsWith(`${target}-`) ||
+      language === target ||
+      language.startsWith(`${target} `)
+    );
   }
 
   /** Navigate to next/previous movie in the playlist */

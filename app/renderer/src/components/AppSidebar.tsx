@@ -16,7 +16,6 @@ interface AppSidebarProps {
   activePage: AppPage;
   onNavigate: (page: AppPage) => void;
   movies: MovieRecord[];
-  onShowPinPrompt: () => void;
   statusMessage: string;
 }
 
@@ -29,9 +28,10 @@ export function AppSidebar({
   activePage,
   onNavigate,
   movies,
-  onShowPinPrompt,
   statusMessage,
 }: AppSidebarProps) {
+  const normalCount = movies.filter((movie) => movie.libraryMode === "normal").length;
+  const gentleCount = movies.filter((movie) => movie.libraryMode === "gentle").length;
   return (
     <>
       <aside
@@ -77,15 +77,27 @@ export function AppSidebar({
           </nav>
 
           <div className="sidebar-footer">
-            <button
-              className="ghost-button"
-              onClick={onShowPinPrompt}
-              type="button"
-            >
-              Gentle vault
-            </button>
-            {/* Hotkey legend removed as requested */}
             <p className="status-note">{statusMessage}</p>
+            <div className="sidebar-showcase">
+              <div className="sidebar-showcase-header">
+                <span>Library snapshot</span>
+                <span>{movies.length} titles</span>
+              </div>
+              <div className="sidebar-summary-grid">
+                <div className="sidebar-summary-card">
+                  <strong>{movies.length}</strong>
+                  <span>Visible titles</span>
+                </div>
+                <div className="sidebar-summary-card">
+                  <strong>{normalCount}</strong>
+                  <span>Normal mode</span>
+                </div>
+                <div className="sidebar-summary-card">
+                  <strong>{gentleCount}</strong>
+                  <span>Gentle mode</span>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </aside>

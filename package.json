@@ -1,13 +1,16 @@
 {
-    "name": "weather-server",
+    "name": "medialibrary-plus",
     "version": "1.0.0",
-    "description": "A hello world MCP server",
+    "description": "MLA+ desktop media library app",
     "main": "dist/main/main.js",
     "scripts": {
-        "build": "tsc",
-        "start": "node dist/index.js",
-        "dev": "tsc --watch & node dist/index.js",
-        "test": "node test.js",
+        "build": "tsc -b && vite build",
+        "start": "npm run rebuild:electron && electron .",
+        "dev": "node scripts/dev.cjs",
+        "rebuild:node": "npm rebuild better-sqlite3",
+        "rebuild:electron": "electron-rebuild -f -w better-sqlite3",
+        "test": "npm run rebuild:node && vitest run",
+        "test:e2e": "npm run rebuild:electron && npm run build && playwright test",
         "dist": "electron-builder --win --x64"
     },
     "dependencies": {
@@ -22,6 +25,8 @@
     },
     "devDependencies": {
         "@playwright/test": "^1.59.1",
+        "@testing-library/jest-dom": "^6.9.1",
+        "@testing-library/react": "^16.3.0",
         "@types/better-sqlite3": "^7.6.13",
         "@types/express": "^4.17.21",
         "@types/node": "^22.0.0",
@@ -31,15 +36,17 @@
         "electron": "^41.1.1",
         "electron-builder": "^24.6.0",
         "electron-rebuild": "^3.2.9",
+        "happy-dom": "^18.0.1",
         "node-abi": "^4.28.0",
         "playwright": "^1.59.1",
+        "vitest": "^3.2.4",
         "typescript": "^5.5.0",
         "vite": "^8.0.4"
     },
     "type": "commonjs",
     "build": {
         "appId": "com.example.mla",
-        "productName": "MLA+",
+        "productName": "MediaLibrary Plus",
         "files": [
             "dist/**/*",
             "resources/**"
@@ -52,7 +59,7 @@
             "target": [
                 "nsis"
             ],
-            "artifactName": "MLA-Setup-${version}.exe"
+            "artifactName": "MediaLibrary-Plus-Setup-${version}.exe"
         },
         "nsis": {
             "oneClick": false,

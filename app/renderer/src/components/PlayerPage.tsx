@@ -2,8 +2,30 @@ import React, { useState, useEffect, useRef } from "react";
 import type { MovieRecord, OnlineSubtitleResult, PlayerSettings } from "../../../shared/contracts";
 import type { } from "react";
 import { formatTime } from "../utils";
-import { extractVideoIdCandidates } from "../../../shared/videoId";
+import { extractStrictJavVideoIdCandidates } from "../../../shared/videoId";
 import styles from './PlayerPage.module.css';
+
+function buildVideoFilter(settings: PlayerSettings): string {
+  const strength = Math.max(0, Math.min(100, settings.videoFilterStrength)) / 100;
+  if (settings.videoFilterPreset === "none" || strength === 0) {
+    return "none";
+  }
+
+  switch (settings.videoFilterPreset) {
+    case "vivid":
+      return `saturate(${1 + strength * 0.9}) contrast(${1 + strength * 0.3}) brightness(${1 + strength * 0.08})`;
+    case "warm":
+      return `sepia(${strength * 0.35}) saturate(${1 + strength * 0.25}) hue-rotate(${-10 * strength}deg) contrast(${1 + strength * 0.05})`;
+    case "cool":
+      return `saturate(${1 + strength * 0.2}) hue-rotate(${10 * strength}deg) brightness(${1 - strength * 0.04})`;
+    case "mono":
+      return `grayscale(${strength}) contrast(${1 + strength * 0.2})`;
+    case "sepia":
+      return `sepia(${strength}) saturate(${1 - strength * 0.15}) contrast(${1 + strength * 0.12})`;
+    default:
+      return "none";
+  }
+}
 
 interface PlayerPageProps {
   // movie data
@@ -12,9 +34,9 @@ interface PlayerPageProps {
   playerMovieId: string | null;
 
   // video element refs
-  videoRef: React.RefObject<HTMLVideoElement>;
-  playerContainerRef: React.RefObject<HTMLElement>;
-  playerConfigRef: React.RefObject<HTMLElement>;
+  videoRef: React.RefObject<HTMLVideoElement | null>;
+  playerContainerRef: React.RefObject<HTMLElement | null>;
+  playerConfigRef: React.RefObject<HTMLElement | null>;
 
   // playback state
   playerFileUrl: string | null;
@@ -127,16 +149,32 @@ export function PlayerPage({
   const [showDropdown, setShowDropdown] = useState(false);
   const [closingDropdown, setClosingDropdown] = useState(false);
   const dropdownTimer = useRef<number | null>(null);
+  const videoFilter = buildVideoFilter(playerSettings);
+  const nowPlayingDetails = playerMovie
+    ? [playerMovie.year ? String(playerMovie.year) : null, playerMovie.resolution, playerMovie.libraryMode]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
 
   // --- Subtitle search query state (auto-filled with videoId + title) ---
   const [playerSubSearchQuery, setPlayerSubSearchQuery] = useState("");
+  const detectedSubtitleId = (() => {
+    if (!playerMovie) return "";
+    const titleCandidate = extractStrictJavVideoIdCandidates(playerMovie.title)[0] ?? "";
+    const stem = (playerMovie.sourcePath ?? "").split(/[\\/]/).pop() ?? "";
+    const basename = stem.replace(/\.[^/.]+$/, "");
+    return (
+      extractStrictJavVideoIdCandidates(playerMovie.videoId ?? "")[0] ??
+      titleCandidate ??
+      extractStrictJavVideoIdCandidates(basename)[0] ??
+      ""
+    );
+  })();
   useEffect(() => {
     if (playerMovie) {
-      setPlayerSubSearchQuery(
-        [playerMovie.videoId, playerMovie.title].filter(Boolean).join(" ")
-      );
+      setPlayerSubSearchQuery(detectedSubtitleId || playerMovie.title);
     }
-  }, [playerMovie]);
+  }, [playerMovie, detectedSubtitleId]);
 
   useEffect(() => {
     if (playerShowMovieList) {
@@ -166,9 +204,20 @@ export function PlayerPage({
           {playerMovie?.posterUrl && (
             <img src={playerMovie.posterUrl} alt="" className="player-pick-thumb" />
           )}
-          <span className="player-pick-title">
-            {playerMovie ? playerMovie.title : "No movie selected"}
-          </span>
+          <div className="player-now-playing-copy">
+            <span className="player-pick-title">
+              {playerMovie ? playerMovie.title : "No movie selected"}
+            </span>
+            {playerMovie ? (
+              <span className="player-pick-subtitle">
+                {nowPlayingDetails || playerMovie.sourcePath}
+              </span>
+            ) : (
+              <span className="player-pick-subtitle">
+                Pick a title from the movie list to start playback.
+              </span>
+            )}
+          </div>
         </div>
         <div className="player-topbar-actions">
           <div className={styles.topbarFlex}>
@@ -178,13 +227,13 @@ export function PlayerPage({
               setPlayerSettings((s) => ({ ...s, autoPlayNext: true }));
               await loadMovieIntoPlayer(allPlayerMovies[0]);
               if (videoRef.current) { void videoRef.current.play().catch(() => {}); }
-            }}>▶ All</button>
+            }}>Play all</button>
             <button className="ghost-button" type="button" onClick={() => {
               const next = !playerMuted;
               setPlayerMuted(next);
               if (videoRef.current) videoRef.current.muted = next;
-            }}>{playerMuted ? "Unmute All" : "Mute All"}</button>
-            <button className="ghost-button" type="button" onClick={() => setVideoHidden((v) => !v)}>{videoHidden ? "Show Video" : "Hide Video"}</button>
+            }}>{playerMuted ? "Unmute all" : "Mute all"}</button>
+            <button className="ghost-button" type="button" onClick={() => setVideoHidden((v) => !v)}>{videoHidden ? "Show video" : "Hide video"}</button>
           </div>
           <button
             className={`ghost-button${playerShowSubPanel ? " active" : ""}`}
@@ -192,7 +241,7 @@ export function PlayerPage({
             title="Subtitles"
             type="button"
           >
-            CC {playerSubSearching ? "…" : playerSubtitles.length > 0 ? `(${playerSubtitles.length})` : ""}
+            Subtitles {playerSubSearching ? "…" : playerSubtitles.length > 0 ? `(${playerSubtitles.length})` : ""}
           </button>
           {/* Compact movie picker */}
           <div className="player-movie-selector">
@@ -246,7 +295,18 @@ export function PlayerPage({
         }}>
           {videoHidden ? (
             <div className="player-empty">
-              <p>Video hidden</p>
+              <div className="player-empty-card">
+                <p className="eyebrow">Hidden playback</p>
+                <h3>Video is hidden</h3>
+                <p className="subtle">
+                  The player is still active. Use Show Video to bring the frame back, or keep using the transport controls.
+                </p>
+                <div className="player-empty-pills">
+                  <span>Space</span>
+                  <span>Seek wheel</span>
+                  <span>CC subtitles</span>
+                </div>
+              </div>
             </div>
           ) : playerFileUrl ? (
             <video
@@ -268,7 +328,30 @@ export function PlayerPage({
                   navigatePlaylist(1);
                 }
               }}
-              style={{ "--sub-size": `${playerSettings.subtitleFontSize}px`, "--sub-color": playerSettings.subtitleColor } as React.CSSProperties}
+              onWheel={(e) => {
+                if (!videoRef.current) return;
+                e.preventDefault();
+                const seekAmount = 10; // seconds
+                if (e.deltaY < 0) {
+                  // Scroll up: seek forward
+                  videoRef.current.currentTime = Math.min(
+                    videoRef.current.duration || 0,
+                    videoRef.current.currentTime + seekAmount
+                  );
+                } else if (e.deltaY > 0) {
+                  // Scroll down: seek backward
+                  videoRef.current.currentTime = Math.max(
+                    0,
+                    videoRef.current.currentTime - seekAmount
+                  );
+                }
+                setPlayerCurrentTime(videoRef.current.currentTime);
+              }}
+              style={{
+                "--sub-size": `${playerSettings.subtitleFontSize}px`,
+                "--sub-color": playerSettings.subtitleColor,
+                filter: videoFilter,
+              } as React.CSSProperties}
             >
               {playerSubTrackUrl && (
                 <track
@@ -283,7 +366,18 @@ export function PlayerPage({
             </video>
           ) : (
             <div className="player-empty">
-              <p>▶ Select a movie to start playing</p>
+              <div className="player-empty-card">
+                <p className="eyebrow">Ready</p>
+                <h3>Select a movie to start playing</h3>
+                <p className="subtle">
+                  Use the movie picker above or open a title from Library to load it here.
+                </p>
+                <div className="player-empty-pills">
+                  <span>Previous / Next</span>
+                  <span>Speed</span>
+                  <span>Subtitles</span>
+                </div>
+              </div>
             </div>
           )}
         </div>
@@ -339,6 +433,46 @@ export function PlayerPage({
                     onChange={(e) => setPlayerSettings((s) => ({ ...s, rememberPosition: e.target.checked }))}
                   />
                   Remember position
+                </label>
+              </div>
+              <div className="player-config-section">
+                <label>
+                  Video filter
+                  <select
+                    className="filter-select"
+                    value={playerSettings.videoFilterPreset}
+                    onChange={(e) =>
+                      setPlayerSettings((s) => ({
+                        ...s,
+                        videoFilterPreset: e.target.value as PlayerSettings["videoFilterPreset"],
+                      }))
+                    }
+                  >
+                    <option value="none">None</option>
+                    <option value="vivid">Vivid</option>
+                    <option value="warm">Warm</option>
+                    <option value="cool">Cool</option>
+                    <option value="mono">Mono</option>
+                    <option value="sepia">Sepia</option>
+                  </select>
+                </label>
+              </div>
+              <div className="player-config-section">
+                <label>
+                  Filter strength ({playerSettings.videoFilterStrength}%)
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={playerSettings.videoFilterStrength}
+                    onChange={(e) =>
+                      setPlayerSettings((s) => ({
+                        ...s,
+                        videoFilterStrength: Number(e.target.value),
+                      }))
+                    }
+                  />
                 </label>
               </div>
               <div className="player-config-section">
@@ -492,6 +626,8 @@ export function PlayerPage({
               >
                 <option value="en">English</option>
                 <option value="ja">Japanese</option>
+                <option value="zh-hans">Chinese Simplified</option>
+                <option value="zh-hant">Chinese Traditional</option>
                 <option value="zh">Chinese</option>
                 <option value="ko">Korean</option>
                 <option value="fr">French</option>
@@ -506,68 +642,51 @@ export function PlayerPage({
                 <option value="it">Italian</option>
                 <option value="all">All languages</option>
               </select>
-              <input
-                className={`player-sub-search-input ${styles.subSearchInput}`}
-                type="text"
-                value={playerSubSearchQuery}
-                onChange={e => setPlayerSubSearchQuery(e.target.value)}
-                placeholder="Search by DVDID or title"
-              />
+              <div className={styles.searchIdBlock}>
+                <label className="player-sub-id-label" htmlFor="player-sub-search-query">
+                  Subtitle search ID
+                </label>
+                <input
+                  id="player-sub-search-query"
+                  className={`player-sub-search-input ${styles.subSearchInput}`}
+                  type="text"
+                  value={playerSubSearchQuery}
+                  onChange={e => setPlayerSubSearchQuery(e.target.value)}
+                  placeholder="Edit the detected DVD ID here"
+                />
+              </div>
               <button
                 className="player-sub-search-btn"
                 type="button"
                 disabled={playerSubSearching || !playerSubSearchQuery.trim()}
                 onClick={() => {
-                  if (playerSubSearchQuery.trim()) void handleSearchSubtitles(playerSubSearchQuery.trim());
+                  if (playerSubSearchQuery.trim()) {
+                    void handleSearchSubtitles(playerSubSearchQuery.trim());
+                  }
                 }}
               >
-                {playerSubSearching ? "Searching…" : "🔍 Search"}
+                Search typed ID
               </button>
               <button
                 className="player-btn"
                 type="button"
-                title="Add subtitle from file"
-                onClick={async () => {
-                  const input = document.createElement('input');
-                  input.type = 'file';
-                  input.accept = '.srt,.vtt,.ass,.ssa';
-                  input.onchange = async (e) => {
-                    const file = input.files?.[0];
-                    if (!file) return;
-                    const text = await file.text();
-                    // Try to guess language from filename
-                    const langMatch = file.name.match(/([a-z]{2,3})(?:[._-]|$)/i);
-                    const lang = langMatch ? langMatch[1] : 'und';
-                    applySubtitle(text, lang);
-                    setPlayerShowSubPanel(false);
-                  };
-                  input.click();
+                title="Search using the detected DVD ID from the movie file"
+                disabled={playerSubSearching || !detectedSubtitleId}
+                onClick={() => {
+                  if (detectedSubtitleId) {
+                    setPlayerSubSearchQuery(detectedSubtitleId);
+                    setPlayerSubHasSearched(false);
+                    void handleSearchSubtitles(detectedSubtitleId);
+                  }
                 }}
-              >➕ Add Subtitle</button>
+              >
+                Search auto ID
+              </button>
             </div>
 
             {!playerMovie?.videoId && (
               <p className="player-sub-hint">No DVD ID detected for this movie.</p>
             )}
-            {playerMovie && (() => {
-              // Offer alternate extracted candidates from filename/sourcePath
-              const stem = (playerMovie.sourcePath ?? "").split(/[\\/]/).pop() ?? "";
-              const basename = stem.replace(/\.[^/.]+$/, "");
-              const candidates = extractVideoIdCandidates(basename);
-              if (candidates.length === 0) return null;
-              return (
-                <div className="player-sub-candidates">
-                  <div className="player-sub-candidates-title">Detected ID candidates:</div>
-                  <div className={styles.candidatesWrap}>
-                    {candidates.map((c) => (
-                      <button key={c} className="ghost-button" type="button" onClick={() => { setPlayerSubHasSearched(false); setPlayerSubSearchQuery(c); void handleSearchSubtitles(c); }}>
-                        {c}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              );
-            })()}
             {playerSubSearching && (
               <p className="player-sub-hint">Searching SubtitleCat…</p>
             )}
@@ -594,7 +713,7 @@ export function PlayerPage({
                   disabled={playerSubDownloadingId === sub.id}
                   onClick={() => void handleDownloadSubtitle(sub)}
                 >
-                  {playerSubDownloadingId === sub.id ? "…" : "⬇ Download"}
+                  {playerSubDownloadingId === sub.id ? "…" : "Download"}
                 </button>
               </div>
             ))}

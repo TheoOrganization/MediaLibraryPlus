@@ -16,20 +16,28 @@ interface HomePageProps {
 }
 
 export function HomePage({ movies, appState }: HomePageProps) {
+  const libraryCount = movies.length;
+  const gentleCount = appState.gentleUnlocked ? appState.roots.gentle.length : 0;
   return (
-    <section className="page">
-      <div className="hero-card">
-        <div>
+    <section className="page home-page">
+      <div className="hero-card home-hero">
+        <div className="home-hero-copy">
           <p className="eyebrow">Pipeline</p>
           <h3>Scan, classify, organize, then act from one desktop shell.</h3>
           <p>
             The renderer talks to Electron through IPC, while the main process
-            owns file access, database writes, and future FFmpeg jobs.
+            owns file access, database writes, and FFmpeg-backed file jobs.
           </p>
+          <div className="home-chips">
+            <span>Local-first</span>
+            <span>Poster-driven</span>
+            <span>Manual scan</span>
+            <span>Subtitle-aware</span>
+          </div>
         </div>
-        <div className="hero-metrics">
+        <div className="hero-metrics home-metrics">
           <div className="metric">
-            <strong>{movies.length}</strong>
+            <strong>{libraryCount}</strong>
             <span>Visible titles</span>
           </div>
           <div className="metric">
@@ -37,11 +45,45 @@ export function HomePage({ movies, appState }: HomePageProps) {
             <span>Normal roots</span>
           </div>
           <div className="metric">
-            <strong>{appState.gentleUnlocked ? appState.roots.gentle.length : 0}</strong>
+            <strong>{gentleCount}</strong>
             <span>Gentle roots</span>
           </div>
         </div>
       </div>
+
+      <section className="home-grid">
+        <article className="panel home-panel">
+          <p className="eyebrow">Quick status</p>
+          <h3>What the shell is ready to do</h3>
+          <div className="home-status-list">
+            <div>
+              <strong>Library</strong>
+              <span>{libraryCount} titles in local SQLite</span>
+            </div>
+            <div>
+              <strong>Roots</strong>
+              <span>{appState.roots.normal.length} normal and {gentleCount} gentle roots configured</span>
+            </div>
+            <div>
+              <strong>Unlock</strong>
+              <span>{appState.gentleUnlocked ? "Gentle mode is available" : "Gentle mode is locked"}</span>
+            </div>
+          </div>
+        </article>
+
+        <article className="panel home-panel">
+          <p className="eyebrow">Workflow</p>
+          <h3>How the app moves from scan to browse</h3>
+          <div className="home-workflow">
+            <span>Scan folders</span>
+            <span>Resolve metadata</span>
+            <span>Write .nfo</span>
+            <span>Generate posters</span>
+            <span>Browse by card</span>
+            <span>Play with subtitles</span>
+          </div>
+        </article>
+      </section>
 
       <section className="row-block">
         <div className="row-header">
@@ -53,15 +95,6 @@ export function HomePage({ movies, appState }: HomePageProps) {
             <SamplePosterCard key={sample.title} sample={sample} />
           ))}
         </div>
-      </section>
-
-      <section className="panel">
-        <p className="eyebrow">Dashboard</p>
-        <h3>Imported media stays in Library</h3>
-        <p className="subtle">
-          Home now shows only featured content and app status. Your imported titles
-          are available in the Library page and Search page, not on the dashboard.
-        </p>
       </section>
     </section>
   );

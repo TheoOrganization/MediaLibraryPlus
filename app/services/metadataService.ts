@@ -2,7 +2,12 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { DatabaseClient } from "../database/database";
 import { probeVideoFile, runFfmpeg } from "./ffmpegService";
-import type { MetadataSettings, MovieRecord, ScanProgress } from "../shared/contracts";
+import type {
+  MetadataSettings,
+  MetadataSourceProfile,
+  MovieRecord,
+  ScanProgress
+} from "../shared/contracts";
 import { expandVideoIdLookupCandidates, extractVideoId } from "../shared/videoId";
 
 interface TmdbMovieResult {
@@ -29,8 +34,8 @@ export interface OnlineMovieMetadata {
   actresses: string[];
   modelName: string | null;
   posterUrl: string | null;
-  source: "javdatabase";
-  videoId: string;
+  source: "javdatabase" | "tmdb";
+  videoId: string | null;
 }
 
 let tmdbPosterBaseUrlCache = "";
@@ -149,35 +154,15 @@ async function fetchPosterUrlForMovie(
     return null;
   }
 
-  const videoId = resolveMovieVideoId(movie);
-  if (videoId) {
-    options?.onProgress?.({
-      ...(options.progress ?? createFallbackProgress(movie.sourcePath)),
-      message: `Fetching online poster for ${videoId}`
-    });
-
-    const idBasedPosterUrl = await fetchPosterUrlByVideoId(videoId);
-    if (idBasedPosterUrl) {
-      return idBasedPosterUrl;
+  if (!settings.tmdbNonCommercialUse) {
+    const videoId = resolveMovieVideoId(movie);
+    if (!videoId) {
+      return null;
     }
   }
 
-  if (!settings.tmdbReadAccessToken.trim()) {
-    return null;
-  }
-
-  options?.onProgress?.({
-    ...(options.progress ?? createFallbackProgress(movie.sourcePath)),
-    message: `Fetching title-based poster for ${movie.title}`
-  });
-
-  const bestMatch = await searchTmdbMovie(movie, settings);
-  if (!bestMatch?.poster_path) {
-    return null;
-  }
-
-  const baseUrl = await getTmdbPosterBaseUrl(settings);
-  return `${baseUrl}${bestMatch.poster_path}`;
+  const metadata = await resolveOnlineMovieMetadata(movie, settings, options);
+  return metadata?.posterUrl ?? null;
 }
 
 async function searchTmdbMovie(
@@ -218,6 +203,38 @@ async function searchTmdbMovie(
       score: scoreCandidate(movie, candidate)
     }))
     .sort((left, right) => right.score - left.score)[0].candidate;
+}
+
+async function fetchTmdbMovieMetadata(
+  movie: Pick<MovieRecord, "title" | "year" | "sourcePath" | "videoId">,
+  settings: MetadataSettings,
+  options?: {
+    onProgress?: (progress: ScanProgress) => void;
+    progress?: ScanProgress;
+  }
+): Promise<OnlineMovieMetadata | null> {
+  if (!settings.tmdbReadAccessToken.trim() || !settings.tmdbNonCommercialUse) {
+    return null;
+  }
+
+  options?.onProgress?.({
+    ...(options.progress ?? createFallbackProgress(movie.sourcePath)),
+    message: `Fetching title-based poster for ${movie.title}`
+  });
+
+  const bestMatch = await searchTmdbMovie(movie, settings);
+  if (!bestMatch?.poster_path) {
+    return null;
+  }
+
+  const baseUrl = await getTmdbPosterBaseUrl(settings);
+  return {
+    actresses: [],
+    modelName: null,
+    posterUrl: `${baseUrl}${bestMatch.poster_path}`,
+    source: "tmdb",
+    videoId: movie.videoId ?? null
+  };
 }
 
 async function getTmdbPosterBaseUrl(settings: MetadataSettings): Promise<string> {
@@ -343,6 +360,54 @@ export async function fetchOnlineMovieMetadataByVideoId(
   return null;
 }
 
+export async function resolveOnlineMovieMetadata(
+  movie: Pick<MovieRecord, "title" | "year" | "sourcePath" | "videoId">,
+  settings: MetadataSettings,
+  options?: {
+    onProgress?: (progress: ScanProgress) => void;
+    progress?: ScanProgress;
+  }
+): Promise<OnlineMovieMetadata | null> {
+  const resolvedVideoId = resolveMovieVideoId(movie);
+  const profile = settings.sourceProfile ?? "auto";
+  const cacheKey = buildMetadataCacheKey(movie, settings, profile, resolvedVideoId);
+  if (onlineMovieMetadataCache.has(cacheKey)) {
+    return onlineMovieMetadataCache.get(cacheKey) ?? null;
+  }
+
+  const strategyOrder = resolveMetadataStrategyOrder(profile, Boolean(resolvedVideoId));
+  for (const strategy of strategyOrder) {
+    if (strategy === "javdatabase" && resolvedVideoId) {
+      const javMetadata = await fetchOnlineMovieMetadataByVideoId(resolvedVideoId);
+      if (javMetadata) {
+        onlineMovieMetadataCache.set(cacheKey, javMetadata);
+        return javMetadata;
+      }
+    }
+
+    if (strategy === "tmdb") {
+      if (!settings.tmdbNonCommercialUse) {
+        continue;
+      }
+      const tmdbMetadata = await fetchTmdbMovieMetadata(
+        {
+          ...movie,
+          videoId: resolvedVideoId
+        },
+        settings,
+        options
+      );
+      if (tmdbMetadata) {
+        onlineMovieMetadataCache.set(cacheKey, tmdbMetadata);
+        return tmdbMetadata;
+      }
+    }
+  }
+
+  onlineMovieMetadataCache.set(cacheKey, null);
+  return null;
+}
+
 export async function enrichActressPhotos(
   database: DatabaseClient,
   actresses: string[]
@@ -359,6 +424,44 @@ export async function enrichActressPhotos(
       // silently skip — photo fetch is best-effort
     }
   }
+}
+
+function resolveMetadataStrategyOrder(
+  profile: MetadataSourceProfile,
+  hasVideoId: boolean
+): Array<"javdatabase" | "tmdb"> {
+  if (profile === "local-only") {
+    return [];
+  }
+
+  if (profile === "mainstream-first") {
+    return hasVideoId ? ["tmdb", "javdatabase"] : ["tmdb"];
+  }
+
+  if (hasVideoId) {
+    return ["javdatabase", "tmdb"];
+  }
+
+  return ["tmdb"];
+}
+
+function buildMetadataCacheKey(
+  movie: Pick<MovieRecord, "title" | "year" | "sourcePath" | "videoId">,
+  settings: MetadataSettings,
+  profile: MetadataSourceProfile,
+  resolvedVideoId: string | null
+): string {
+  return [
+    profile,
+    settings.tmdbNonCommercialUse ? "tmdb-allowed" : "tmdb-blocked",
+    settings.tmdbReadAccessToken.trim() || "notmdb",
+    settings.language,
+    settings.region,
+    resolvedVideoId ?? "",
+    normalize(movie.title),
+    movie.year ?? "",
+    path.resolve(movie.sourcePath).toLowerCase()
+  ].join("|");
 }
 
 async function fetchActressPhotoFromJavDatabase(name: string): Promise<string | null> {

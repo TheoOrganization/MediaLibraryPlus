@@ -16,6 +16,18 @@ import type {
 } from "../shared/contracts";
 
 const api = {
+  getGentleShortcut: (): Promise<string> =>
+    ipcRenderer.invoke("settings:getGentleShortcut"),
+  setGentleShortcut: (shortcut: string): Promise<boolean> =>
+    ipcRenderer.invoke("settings:setGentleShortcut", shortcut),
+  toggleGentleMode: (): Promise<AppShellState> =>
+    ipcRenderer.invoke("gentle:toggle"),
+  verifyGentlePin: (pin: string): Promise<{ ok: boolean; message: string }> =>
+    ipcRenderer.invoke("settings:verifyGentlePin", pin),
+  getThemeMode: (): Promise<"dark" | "light"> =>
+    ipcRenderer.invoke("settings:getThemeMode"),
+  setThemeMode: (themeMode: "dark" | "light"): Promise<AppShellState> =>
+    ipcRenderer.invoke("settings:setThemeMode", themeMode),
   getAppState: (): Promise<AppShellState> => ipcRenderer.invoke("app:getState"),
   saveMetadataSettings: (settings: MetadataSettings): Promise<AppShellState> =>
     ipcRenderer.invoke("settings:saveMetadata", settings),
@@ -49,20 +61,30 @@ const api = {
     ipcRenderer.invoke("movies:moveMode", movieId, mode),
   moveMovies: (movieIds: string[], mode: LibraryMode): Promise<MovieRecord[]> =>
     ipcRenderer.invoke("movies:batchMoveMode", movieIds, mode),
-  unlockGentle: (pin: string): Promise<{ ok: boolean; message: string }> =>
-    ipcRenderer.invoke("auth:unlockGentle", pin),
   getActressPhotos: (): Promise<Record<string, string>> =>
     ipcRenderer.invoke("actress:getPhotos"),
+  getActressRegions: (): Promise<Record<string, string>> =>
+    ipcRenderer.invoke("actress:getRegions"),
+  getActressRegion: (name: string): Promise<string | null> =>
+    ipcRenderer.invoke("actress:getRegion", name),
   refreshActressPhotos: (): Promise<Record<string, string>> =>
     ipcRenderer.invoke("actress:refreshPhotos"),
-  actressRemovePhoto: (name: string): Promise<Record<string, string>> =>
-    ipcRenderer.invoke("actress:removePhoto", name),
+  actressRemovePhoto: (name: string, photoUrl?: string): Promise<Record<string, string>> =>
+    ipcRenderer.invoke("actress:removePhoto", name, photoUrl),
+  actressListPhotos: (name: string): Promise<string[]> =>
+    ipcRenderer.invoke("actress:listPhotos", name),
+  actressSetPrimaryPhoto: (name: string, photoUrl: string): Promise<Record<string, string>> =>
+    ipcRenderer.invoke("actress:setPrimaryPhoto", name, photoUrl),
+  actressSetRegion: (name: string, region: string): Promise<Record<string, string>> =>
+    ipcRenderer.invoke("actress:setRegion", name, region),
   listAllMovies: (): Promise<MovieRecord[]> =>
     ipcRenderer.invoke("movies:listAll"),
   playerFetchSubtitles: (dvdId: string): Promise<OnlineSubtitleResult[]> =>
     ipcRenderer.invoke("player:fetchSubtitles", dvdId),
   playerDownloadSubtitle: (url: string): Promise<string | null> =>
     ipcRenderer.invoke("player:downloadSubtitle", url),
+  playerInstallSubtitle: (movieId: string, language: string, content: string): Promise<string> =>
+    ipcRenderer.invoke("player:installSubtitle", movieId, language, content),
   playerGetSettings: (): Promise<PlayerSettings> =>
     ipcRenderer.invoke("player:getSettings"),
   playerSaveSettings: (settings: PlayerSettings): Promise<PlayerSettings> =>
@@ -76,6 +98,15 @@ const api = {
     ipcRenderer.on("scan:progress", listener);
     return () => {
       ipcRenderer.removeListener("scan:progress", listener);
+    };
+  },
+  onGentleUnlockResult: (handler: (result: { ok: boolean; message: string }) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, result: { ok: boolean; message: string }) => {
+      handler(result);
+    };
+    ipcRenderer.on("gentle:unlockResult", listener);
+    return () => {
+      ipcRenderer.removeListener("gentle:unlockResult", listener);
     };
   },
   resolveDuplicate: (keepPath: string, deletePaths: string[], gentleUnlocked?: boolean): Promise<{ deleted: number; blocked: number }> =>

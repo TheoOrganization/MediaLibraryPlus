@@ -1,14 +1,14 @@
 {
   "compilerOptions": {
-    "target": "ES2022",
+    "esModuleInterop": true,
     "module": "CommonJS",
     "moduleResolution": "Node",
-    "rootDir": "app",
     "outDir": "dist",
-    "strict": true,
-    "esModuleInterop": true,
     "resolveJsonModule": true,
+    "rootDir": "app",
     "skipLibCheck": true,
+    "strict": true,
+    "target": "ES2022",
     "types": [
       "node"
     ]
@@ -20,4 +20,3 @@
     "app/shared/**/*.ts"
   ]
 }
-

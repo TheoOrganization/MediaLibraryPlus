@@ -6,9 +6,6 @@ interface UseLibraryActionsProps {
   movies: MovieRecord[];
   selectedIds: string[];
   setSelectedIds: Dispatch<SetStateAction<string[]>>;
-  pinInput: string;
-  setShowPinPrompt: Dispatch<SetStateAction<boolean>>;
-  setPinInput: Dispatch<SetStateAction<string>>;
   deferredSearch: string;
   refreshMovies: (query?: string) => Promise<void>;
   initFromAppState: (state: AppShellState) => void;
@@ -21,9 +18,6 @@ export function useLibraryActions({
   movies,
   selectedIds,
   setSelectedIds,
-  pinInput,
-  setShowPinPrompt,
-  setPinInput,
   deferredSearch,
   refreshMovies,
   initFromAppState,
@@ -58,21 +52,6 @@ export function useLibraryActions({
     setStatusMessage(`Batch move complete for ${moveCount} titles.`);
   }
 
-  async function handleUnlock(): Promise<void> {
-    if (!desktopApi) {
-      setStatusMessage("Desktop bridge unavailable. Restart MLA+ and try again.");
-      return;
-    }
-    const result = await desktopApi.unlockGentle(pinInput);
-    setStatusMessage(result.message);
-    if (!result.ok) return;
-    const nextState = await desktopApi.getAppState();
-    setAppState(nextState);
-    initFromAppState(nextState);
-    setShowPinPrompt(false);
-    setPinInput("");
-  }
-
   function selectMissingPosterTitles(): void {
     const missingIds = movies.filter((movie) => !movie.posterUrl).map((movie) => movie.id);
     setSelectedIds(missingIds);
@@ -92,7 +71,6 @@ export function useLibraryActions({
   return {
     handleMoveOne,
     handleBatchMove,
-    handleUnlock,
     selectMissingPosterTitles,
     handlePickLibraryFolder,
   };

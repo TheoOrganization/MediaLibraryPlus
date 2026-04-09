@@ -26,6 +26,7 @@ export function useScanProgress({ desktopApi, onScanRefresh }: UseScanProgressOp
 
   const lastScanImportedRef = useRef(0);
   const scanRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scanDismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onScanRefreshRef = useRef(onScanRefresh);
   onScanRefreshRef.current = onScanRefresh;
 
@@ -33,6 +34,11 @@ export function useScanProgress({ desktopApi, onScanRefresh }: UseScanProgressOp
     if (!desktopApi) return;
 
     const unsubscribe = window.desktopApi.onScanProgress((progress) => {
+      if (scanDismissTimerRef.current) {
+        clearTimeout(scanDismissTimerRef.current);
+        scanDismissTimerRef.current = null;
+      }
+
       setScanProgress(progress);
 
       if (progress.stage === "preparing") {
@@ -64,10 +70,20 @@ export function useScanProgress({ desktopApi, onScanRefresh }: UseScanProgressOp
       if (progress.stage === "completed" || progress.stage === "cancelled") {
         if (scanRefreshTimerRef.current) clearTimeout(scanRefreshTimerRef.current);
         onScanRefreshRef.current();
+        scanDismissTimerRef.current = setTimeout(() => {
+          setScanProgress(null);
+          scanDismissTimerRef.current = null;
+        }, 5000);
       }
     });
 
     return () => {
+      if (scanRefreshTimerRef.current) {
+        clearTimeout(scanRefreshTimerRef.current);
+      }
+      if (scanDismissTimerRef.current) {
+        clearTimeout(scanDismissTimerRef.current);
+      }
       unsubscribe();
     };
   }, [desktopApi]);

@@ -79,7 +79,11 @@ export function buildScanStatusMessage(summary: ScanSummary): string {
     additionalIssues > 0
       ? ` ${additionalIssues} additional issue${additionalIssues === 1 ? "" : "s"} were logged.`
       : "";
-  return `Scan complete. ${summary.imported} entries synced across ${summary.discovered} discovered file${summary.discovered === 1 ? "" : "s"} from ${scannedFolders} folder${scannedFolders === 1 ? "" : "s"}.${blockedSuffix}${issueSuffix}`;
+  const subtitleSuffix =
+    summary.subtitleSearchLogs.length > 0
+      ? ` Subtitle lookup: ${summary.subtitleSearchLogs[0]}${summary.subtitleSearchLogs.length > 1 ? ` (+${summary.subtitleSearchLogs.length - 1} more)` : ""}`
+      : "";
+  return `Scan complete. ${summary.imported} entries synced across ${summary.discovered} discovered file${summary.discovered === 1 ? "" : "s"} from ${scannedFolders} folder${scannedFolders === 1 ? "" : "s"}.${blockedSuffix}${issueSuffix}${subtitleSuffix}`;
 }
 
 export function getRejectedStatusLabel(status: ScanRejectedFile["status"]): string {

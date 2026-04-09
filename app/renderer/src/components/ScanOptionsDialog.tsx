@@ -70,13 +70,13 @@ export function ScanOptionsDialog({
 
         {/* ── SECTION 1: Library destination ── */}
         <div className="scan-section">
-          <p className="scan-section-label">📁 Library folder (destination)</p>
+          <p className="scan-section-label">Library folder destination</p>
           <div className="scan-library-path">
             {libraryPath || (
               <span className="muted-inline">
-                Not set — files will stay in their original location
+                Not set. Imported files stay under the scanned root unless organization options move them.
                 <br />
-                <small>Set a library path in Settings → Library storage</small>
+                <small>Set a library path in Settings {">"} Library storage</small>
               </span>
             )}
             {libraryPath && (
@@ -87,11 +87,11 @@ export function ScanOptionsDialog({
 
         {/* ── SECTION 2: File handling ── */}
         <div className="scan-section">
-          <p className="scan-section-label">📂 File handling</p>
+          <p className="scan-section-label">File handling</p>
           <p className="subtle" style={{ margin: "0.25rem 0 0" }}>
             {scanSourceMode === "saved"
-              ? "Saved folders are rescanned in place. MLA+ updates the library database without moving files."
-              : "Files stay exactly where they are. MLA+ only registers their location — nothing is moved or copied during a scan."}
+              ? "Saved folders are rescanned using the current import options. Files may still be reorganized when move, rename, long-path, or conversion options apply."
+              : "Choosing a new folder starts an import from that folder. Files may still be reorganized when move, rename, long-path, or conversion options apply."}
           </p>
         </div>
 
@@ -153,7 +153,44 @@ export function ScanOptionsDialog({
                 onChange={(e) => onChangeScanOption("autoMatchSubtitle", e.target.checked)}
                 type="checkbox"
               />
-              <span>Auto-match subtitles</span>
+              <span>Auto-match local subtitle files</span>
+            </label>
+            <label className="toggle-field">
+              <input
+                checked={scanOptionsDraft.autoDownloadSubtitleFromSubtitleCat}
+                onChange={(e) =>
+                  onChangeScanOption("autoDownloadSubtitleFromSubtitleCat", e.target.checked)
+                }
+                type="checkbox"
+              />
+              <span>Download from SubtitleCat when no local subtitle matches</span>
+            </label>
+            <label className="toggle-field">
+              <span>Preferred SubtitleCat language</span>
+              <select
+                value={scanOptionsDraft.preferredSubtitleLanguage}
+                onChange={(e) =>
+                  onChangeScanOption("preferredSubtitleLanguage", e.target.value as ScanAutomationOptions["preferredSubtitleLanguage"])
+                }
+                disabled={!scanOptionsDraft.autoDownloadSubtitleFromSubtitleCat}
+              >
+                <option value="zh-hans">Chinese Simplified</option>
+                <option value="zh-hant">Chinese Traditional</option>
+                <option value="zh">Chinese</option>
+                <option value="en">English</option>
+                <option value="ja">Japanese</option>
+                <option value="ko">Korean</option>
+                <option value="fr">French</option>
+                <option value="es">Spanish</option>
+                <option value="de">German</option>
+                <option value="pt">Portuguese</option>
+                <option value="th">Thai</option>
+                <option value="vi">Vietnamese</option>
+                <option value="id">Indonesian</option>
+                <option value="ar">Arabic</option>
+                <option value="ru">Russian</option>
+                <option value="it">Italian</option>
+              </select>
             </label>
             <label className="toggle-field">
               <input

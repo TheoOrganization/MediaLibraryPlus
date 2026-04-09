@@ -34,6 +34,8 @@ export const defaultScanOptions: ScanAutomationOptions = {
   resolveLongPath: true,
   autoConvertToMp4: false,
   autoMatchSubtitle: true,
+  autoDownloadSubtitleFromSubtitleCat: true,
+  preferredSubtitleLanguage: "zh-hans",
   addToNormalModeLibrary: true,
   addToGentleModeLibrary: false,
 };

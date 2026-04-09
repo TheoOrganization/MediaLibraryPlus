@@ -1,6 +1,7 @@
 import {
   startTransition,
   useEffect,
+  useMemo,
   useRef,
   useState
 } from "react";
@@ -51,7 +52,7 @@ import {
 const pages: { id: AppPage; label: string }[] = [
   { id: "home", label: "Home" },
   { id: "library", label: "Library" },
-  { id: "search", label: "Search" },
+  { id: "search", label: "Sub-Gen" },
   { id: "actresses", label: "Actresses" },
   { id: "player", label: "▶ Player" },
   { id: "settings", label: "Settings" }
@@ -216,11 +217,14 @@ export function App() {
     handleGridMouseDown, handleTileClick, toggleSelected,
   } = useSelection({ moviesRef, activePageRef });
 
-  const selectedMovie = movies.find((movie) => movie.id === selectedMovieId) ?? null;
-  const selectedIdSet = new Set(selectedIds);
-  const organizationPreview = buildOrganizationPreview(
-    organizationDraft,
-    selectedMovie
+  const selectedMovie = useMemo(
+    () => movies.find((movie) => movie.id === selectedMovieId) ?? null,
+    [movies, selectedMovieId]
+  );
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const organizationPreview = useMemo(
+    () => buildOrganizationPreview(organizationDraft, selectedMovie),
+    [organizationDraft, selectedMovie]
   );
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -493,7 +497,11 @@ export function App() {
         />
 
         {activePage === "home" && (
-          <HomePage movies={movies} appState={appState} />
+          <HomePage
+            movies={movies}
+            appState={appState}
+            lastScanSummary={lastScanSummary}
+          />
         )}
 
         {activePage === "library" && (
@@ -527,6 +535,7 @@ export function App() {
             movies={movies}
             setSelectedMovieId={setSelectedMovieId}
             setActivePage={setActivePage}
+            onSubtitleGenerated={() => refreshMovies()}
           />
         )}
 

@@ -9,6 +9,7 @@ import type {
   MovieRecord,
   OrganizationSettings,
   PlayerSettings,
+  ScanHistoryEntry,
   SubtitleRecord
 } from "../shared/contracts";
 import { DEFAULT_ORGANIZATION_SETTINGS } from "../shared/organizationTemplates";
@@ -88,6 +89,7 @@ const DEFAULT_METADATA_SETTINGS: MetadataSettings = {
 const DEFAULT_GENTLE_SHORTCUT = "Ctrl+Alt+D";
 const DEFAULT_THEME_MODE = "dark";
 const STARTER_PIN = "2468";
+const MAX_SCAN_HISTORY_ENTRIES = 10;
 
 export class DatabaseClient {
 
@@ -629,6 +631,38 @@ export class DatabaseClient {
     this.setSetting("player_settings", JSON.stringify(settings));
   }
 
+  getScanHistory(): ScanHistoryEntry[] {
+    const raw = this.getSetting("scan_history");
+    if (!raw) {
+      return [];
+    }
+
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (!Array.isArray(parsed)) {
+        return [];
+      }
+      return parsed
+        .filter((entry): entry is ScanHistoryEntry => {
+          if (!entry || typeof entry !== "object") return false;
+          const candidate = entry as Partial<ScanHistoryEntry>;
+          return typeof candidate.createdAt === "string" && !!candidate.summary;
+        })
+        .slice(0, MAX_SCAN_HISTORY_ENTRIES);
+    } catch {
+      return [];
+    }
+  }
+
+  appendScanHistory(summary: ScanHistoryEntry["summary"]): void {
+    const history = this.getScanHistory();
+    history.unshift({
+      createdAt: new Date().toISOString(),
+      summary
+    });
+    this.setSetting("scan_history", JSON.stringify(history.slice(0, MAX_SCAN_HISTORY_ENTRIES)));
+  }
+
   createSubtitleId(movieId: string, subtitlePath: string): string {
     return crypto
       .createHash("sha1")
@@ -738,6 +772,10 @@ export class DatabaseClient {
 
     if (!this.getSetting("organization_settings")) {
       this.setOrganizationSettings(DEFAULT_ORGANIZATION_SETTINGS);
+    }
+
+    if (!this.getSetting("scan_history")) {
+      this.setSetting("scan_history", JSON.stringify([]));
     }
 
     this.ensureColumn("movies", "poster_url", "ALTER TABLE movies ADD COLUMN poster_url TEXT");

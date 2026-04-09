@@ -1,4 +1,5 @@
-import type { AppShellState, MovieRecord } from "../../../shared/contracts";
+import { useState } from "react";
+import type { AppShellState, MovieRecord, ScanSummary } from "../../../shared/contracts";
 import { SamplePosterCard } from "./SamplePosterCard";
 
 const popularSamples = [
@@ -13,11 +14,31 @@ const popularSamples = [
 interface HomePageProps {
   movies: MovieRecord[];
   appState: AppShellState;
+  lastScanSummary: ScanSummary | null;
 }
 
-export function HomePage({ movies, appState }: HomePageProps) {
+export function HomePage({ movies, appState, lastScanSummary }: HomePageProps) {
   const libraryCount = movies.length;
   const gentleCount = appState.gentleUnlocked ? appState.roots.gentle.length : 0;
+  const recentScans = appState.scanHistory.length > 0
+    ? appState.scanHistory
+    : lastScanSummary
+      ? [{ createdAt: new Date().toISOString(), summary: lastScanSummary }]
+      : [];
+  const latestScan = recentScans[0]?.summary ?? null;
+  const subtitleSearchLogs = latestScan?.subtitleSearchLogs ?? [];
+  const [copiedLogs, setCopiedLogs] = useState(false);
+
+  async function handleCopySubtitleLogs(): Promise<void> {
+    if (subtitleSearchLogs.length === 0) {
+      return;
+    }
+
+    await navigator.clipboard.writeText(subtitleSearchLogs.join("\n"));
+    setCopiedLogs(true);
+    window.setTimeout(() => setCopiedLogs(false), 1800);
+  }
+
   return (
     <section className="page home-page">
       <div className="hero-card home-hero">
@@ -84,6 +105,40 @@ export function HomePage({ movies, appState }: HomePageProps) {
           </div>
         </article>
       </section>
+
+      {recentScans.length > 0 && (
+        <section className="panel home-panel">
+          <p className="eyebrow">Recent scans</p>
+          <h3>Scan results</h3>
+          {subtitleSearchLogs.length > 0 && (
+            <div className="inline-actions" style={{ marginBottom: "0.85rem" }}>
+              <button className="ghost-button" onClick={() => void handleCopySubtitleLogs()} type="button">
+                {copiedLogs ? "Copied subtitle logs" : "Copy subtitle logs"}
+              </button>
+            </div>
+          )}
+          <div className="home-status-list">
+            {recentScans.map((entry) => (
+              <div key={`${entry.createdAt}-${entry.summary.imported}-${entry.summary.discovered}`}>
+                <strong>{new Date(entry.createdAt).toLocaleString()}</strong>
+                <span>
+                  {entry.summary.imported} imported, {entry.summary.skipped} skipped, {entry.summary.subtitleSearchLogs.length} subtitle match{entry.summary.subtitleSearchLogs.length === 1 ? "" : "es"}
+                </span>
+              </div>
+            ))}
+          </div>
+          {subtitleSearchLogs.length > 0 && (
+            <div className="home-status-list">
+              {subtitleSearchLogs.map((entry) => (
+                <div key={entry}>
+                  <strong>SubtitleCat</strong>
+                  <span>{entry}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       <section className="row-block">
         <div className="row-header">

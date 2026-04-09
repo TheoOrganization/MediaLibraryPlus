@@ -1,5 +1,6 @@
 import path from "node:path";
 import fs from "node:fs/promises";
+import { spawn } from "node:child_process";
 import { app, BrowserWindow, dialog, ipcMain, shell, globalShortcut } from "electron";
 import { DatabaseClient } from "../database/database";
 import { moveMovieToMode } from "../services/fileService";
@@ -19,7 +20,9 @@ import type {
   ScanAutomationOptions,
   ScanMode,
   ScanProgress,
-  ScanSummary
+  ScanSummary,
+  SubtitleGenerationOptions,
+  SubtitleGenerationResult
 } from "../shared/contracts";
 
 let mainWindow: BrowserWindow | null = null;
@@ -121,7 +124,8 @@ function buildShellState(): AppShellState {
     starterPinHint: database.getStarterPinHint(),
     metadataSettings: database.getMetadataSettings(),
     organizationSettings: database.getOrganizationSettings(),
-    subtitleDirs: database.getSubtitleDirs()
+    subtitleDirs: database.getSubtitleDirs(),
+    scanHistory: database.getScanHistory()
   };
 }
 
@@ -135,6 +139,7 @@ function emptyScanSummary(scannedRoots?: LibraryRoots): ScanSummary {
     imported: 0,
     skipped: 0,
     errors: [],
+    subtitleSearchLogs: [],
     invalidFiles: [],
     scannedRoots: scannedRoots ?? {
       normal: [],
@@ -186,6 +191,113 @@ function emptyPosterBackfillSummary(requested: number): PosterBackfillSummary {
     skipped: 0,
     errors: []
   };
+}
+
+function resolveSubGenScriptPath(): string {
+  return path.join(app.getAppPath(), "resources", "subgen", "generate_subtitles.py");
+}
+
+function buildSubGenSetupMessage(detail?: string): string {
+  const suffix = detail ? ` ${detail}` : "";
+  return `Sub-Gen needs a working Python install plus faster-whisper. Install the packages from resources/subgen/requirements.txt, then try again.${suffix}`;
+}
+
+async function runSubtitleGeneration(movie: MovieRecord, options: SubtitleGenerationOptions): Promise<SubtitleGenerationResult> {
+  const scriptPath = resolveSubGenScriptPath();
+  try {
+    await fs.access(scriptPath);
+  } catch {
+    return {
+      ok: false,
+      message: buildSubGenSetupMessage("The generator script was not found."),
+      subtitlePath: null,
+      detectedLanguage: null,
+      setupRequired: true
+    };
+  }
+
+  const targetPath = buildTargetSubtitlePath({
+    directory: movie.folderPath,
+    title: movie.title,
+    year: movie.year,
+    videoId: movie.videoId,
+    actresses: movie.actresses,
+    modelName: movie.videoId?.split("-")[0] ?? null,
+    language: options.language === "auto" ? "und" : options.language,
+    extension: ".srt",
+    subtitleCount: Math.max(movie.subtitles.length + 1, 1),
+    resolveLongPath: true,
+    organizationSettings: database.getOrganizationSettings()
+  });
+  const finalTargetPath =
+    options.outputMode === "output-srt"
+      ? path.join(movie.folderPath, "output.srt")
+      : targetPath;
+
+  const args = [scriptPath, "--input", movie.sourcePath, "--output", finalTargetPath, "--model", options.model];
+  if (options.language !== "auto") {
+    args.push("--language", options.language);
+  }
+
+  return new Promise<SubtitleGenerationResult>((resolve) => {
+    const child = spawn("python", args, {
+      cwd: app.getAppPath(),
+      windowsHide: true
+    });
+    let stdout = "";
+    let stderr = "";
+
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk.toString();
+    });
+    child.on("error", (error) => {
+      resolve({
+        ok: false,
+        message: buildSubGenSetupMessage(error.message),
+        subtitlePath: null,
+        detectedLanguage: null,
+        setupRequired: true
+      });
+    });
+    child.on("close", (code) => {
+      if (code !== 0) {
+        const lowered = `${stdout}\n${stderr}`.toLowerCase();
+        const setupRequired = lowered.includes("no module named") || lowered.includes("python was not found") || lowered.includes("not recognized");
+        resolve({
+          ok: false,
+          message: setupRequired ? buildSubGenSetupMessage(stderr.trim() || stdout.trim()) : (stderr.trim() || stdout.trim() || `Subtitle generation failed with exit code ${code}.`),
+          subtitlePath: null,
+          detectedLanguage: null,
+          setupRequired
+        });
+        return;
+      }
+
+      try {
+        const payload = JSON.parse(stdout.trim()) as { output: string; detected_language?: string | null };
+        const detectedLanguage = payload.detected_language?.trim() || (options.language === "auto" ? "und" : options.language);
+        database.upsertSubtitle(movie.id, payload.output, detectedLanguage);
+        resolve({
+          ok: true,
+          message: `Subtitle generated at ${payload.output}`,
+          subtitlePath: payload.output,
+          detectedLanguage,
+          setupRequired: false
+        });
+      } catch {
+        resolve({
+          ok: false,
+          message: stderr.trim() || "Subtitle generation completed but returned invalid output.",
+          subtitlePath: null,
+          detectedLanguage: null,
+          setupRequired: false
+        });
+      }
+    });
+  });
 }
 
 async function backfillMoviePosters(
@@ -457,70 +569,34 @@ function registerHandlers(): void {
 
     activeScanToken = createCancelToken();
     try {
-      return await scanLibraries(database, rootsToScan, {
+      const summary = await scanLibraries(database, rootsToScan, {
         mode: targetMode,
         onProgress: emitScanProgress,
         scanOptions,
         cancelToken: activeScanToken
       });
+      if (!summary.cancelled) {
+        database.appendScanHistory(summary);
+      }
+      return summary;
     } finally {
       activeScanToken = null;
     }
   });
 
-  ipcMain.handle("movies:scan", async (_event, mode?: LibraryMode) => {
-    if (!mode) {
-      activeScanToken = createCancelToken();
-      try {
-        return await scanLibraries(database, database.getRoots(), {
-          mode: "all",
-          onProgress: emitScanProgress,
-          scanOptions: DEFAULT_SCAN_OPTIONS,
-          cancelToken: activeScanToken
-        });
-      } finally {
-        activeScanToken = null;
-      }
-    }
-
-    const result = await dialog.showOpenDialog(mainWindow!, {
-      properties: ["openDirectory", "createDirectory"]
-    });
-
-    if (result.canceled || result.filePaths.length === 0) {
-      emitScanProgress(buildCancelledProgress(mode));
-      return emptyScanSummary();
-    }
-
-    const currentRoots = database.getRoots();
-    const nextRoots = {
-      ...currentRoots,
-      [mode]: Array.from(
-        new Set([
-          ...normalizeRootList(currentRoots[mode]),
-          ...result.filePaths
-        ])
-      )
-    };
-    database.setRoots(nextRoots);
-
-    const rootsToScan: LibraryRoots =
-      mode === "normal"
-        ? { normal: result.filePaths, gentle: [] }
-        : { normal: [], gentle: result.filePaths };
-
+  ipcMain.handle("movies:scan", async (_event, options?: ScanAutomationOptions) => {
     activeScanToken = createCancelToken();
     try {
-      return await scanLibraries(database, rootsToScan, {
-        mode,
+      const summary = await scanLibraries(database, database.getRoots(), {
+        mode: "all",
         onProgress: emitScanProgress,
-        scanOptions: {
-          ...DEFAULT_SCAN_OPTIONS,
-          addToNormalModeLibrary: mode === "normal",
-          addToGentleModeLibrary: mode === "gentle"
-        },
+        scanOptions: options ?? DEFAULT_SCAN_OPTIONS,
         cancelToken: activeScanToken
       });
+      if (!summary.cancelled) {
+        database.appendScanHistory(summary);
+      }
+      return summary;
     } finally {
       activeScanToken = null;
     }
@@ -751,6 +827,21 @@ function registerHandlers(): void {
     // Convert Windows backslashes and return file:// URL for the renderer
     const normalized = filePath.replace(/\\/g, "/");
     return `file:///${normalized}`;
+  });
+
+  ipcMain.handle("subtitle:generateForMovie", async (_event, movieId: string, options: SubtitleGenerationOptions): Promise<SubtitleGenerationResult> => {
+    const movie = database.getMovie(movieId);
+    if (!movie) {
+      return {
+        ok: false,
+        message: "Movie not found.",
+        subtitlePath: null,
+        detectedLanguage: null,
+        setupRequired: false
+      };
+    }
+
+    return runSubtitleGeneration(movie, options);
   });
 }
 

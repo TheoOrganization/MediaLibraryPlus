@@ -1,4 +1,4 @@
-import React from "react";
+import React, { memo, useMemo } from "react";
 import styles from './AppSidebar.module.css';
 import type { AppPage, MovieRecord } from "../../../shared/contracts";
 
@@ -19,7 +19,7 @@ interface AppSidebarProps {
   statusMessage: string;
 }
 
-export function AppSidebar({
+export const AppSidebar = memo(function AppSidebar({
   collapsed,
   onToggleCollapse,
   width,
@@ -30,8 +30,15 @@ export function AppSidebar({
   movies,
   statusMessage,
 }: AppSidebarProps) {
-  const normalCount = movies.filter((movie) => movie.libraryMode === "normal").length;
-  const gentleCount = movies.filter((movie) => movie.libraryMode === "gentle").length;
+  const { normalCount, gentleCount } = useMemo(() => {
+    let normal = 0;
+    let gentle = 0;
+    for (const movie of movies) {
+      if (movie.libraryMode === "normal") normal += 1;
+      else if (movie.libraryMode === "gentle") gentle += 1;
+    }
+    return { normalCount: normal, gentleCount: gentle };
+  }, [movies]);
   return (
     <>
       <aside
@@ -109,4 +116,4 @@ export function AppSidebar({
       />
     </>
   );
-}
+});

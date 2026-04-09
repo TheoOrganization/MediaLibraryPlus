@@ -15,6 +15,24 @@ export interface SubtitleRecord {
   path: string;
 }
 
+export type SubtitleGenerationLanguage = "auto" | "ja" | "zh";
+export type SubtitleGenerationModel = "small" | "medium" | "large-v3";
+export type SubtitleGenerationOutputMode = "library-default" | "output-srt";
+
+export interface SubtitleGenerationOptions {
+  language: SubtitleGenerationLanguage;
+  model: SubtitleGenerationModel;
+  outputMode: SubtitleGenerationOutputMode;
+}
+
+export interface SubtitleGenerationResult {
+  ok: boolean;
+  message: string;
+  subtitlePath: string | null;
+  detectedLanguage: string | null;
+  setupRequired: boolean;
+}
+
 export interface OnlineSubtitleResult {
   id: string;
   title: string;
@@ -73,6 +91,7 @@ export interface AppShellState {
   starterPinHint: string;
   metadataSettings: MetadataSettings;
   organizationSettings: OrganizationSettings;
+  scanHistory: ScanHistoryEntry[];
 }
 
 export interface ScanRejectedFile {
@@ -107,10 +126,16 @@ export interface ScanSummary {
   imported: number;
   skipped: number;
   errors: string[];
+  subtitleSearchLogs: string[];
   invalidFiles: ScanRejectedFile[];
   duplicateGroups: DuplicateGroup[];
   scannedRoots: LibraryRoots;
   cancelled: boolean;
+}
+
+export interface ScanHistoryEntry {
+  createdAt: string;
+  summary: ScanSummary;
 }
 
 export type ScanStage =
@@ -157,6 +182,24 @@ export interface OrganizationSettings {
   gentleLibraryPath: string;
 }
 
+export type SubtitleLanguagePreference =
+  | "en"
+  | "ja"
+  | "zh-hans"
+  | "zh-hant"
+  | "zh"
+  | "ko"
+  | "fr"
+  | "es"
+  | "de"
+  | "pt"
+  | "th"
+  | "vi"
+  | "id"
+  | "ar"
+  | "ru"
+  | "it";
+
 export interface ScanAutomationOptions {
   importOnlyCompleteVideos: boolean;
   importBetterQuality: boolean;
@@ -167,6 +210,8 @@ export interface ScanAutomationOptions {
   resolveLongPath: boolean;
   autoConvertToMp4: boolean;
   autoMatchSubtitle: boolean;
+  autoDownloadSubtitleFromSubtitleCat: boolean;
+  preferredSubtitleLanguage: SubtitleLanguagePreference;
   addToNormalModeLibrary: boolean;
   addToGentleModeLibrary: boolean;
 }

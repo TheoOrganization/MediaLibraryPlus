@@ -72,7 +72,7 @@ export function AppTopBar({
         </div>
       </header>
 
-      {scanProgress && (
+      {scanProgress && isScanning && (
         <section className="panel scan-inline-summary">
           <div className="scan-inline-row">
             <span className={isScanning ? "monitor-status active" : "monitor-status"}>{scanStageLabel}</span>

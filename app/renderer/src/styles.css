@@ -786,6 +786,34 @@ code {
   text-align: left;
 }
 
+.subtitle-watermark {
+  position: absolute;
+  top: 0.9rem;
+  left: 0.9rem;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.6rem;
+  padding: 0.32rem 0.6rem;
+  border-radius: 999px;
+  background: rgba(15, 20, 26, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #f4fbff;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  box-shadow: 0 10px 22px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(10px);
+}
+
+:root[data-theme="light"] .subtitle-watermark {
+  background: rgba(255, 255, 255, 0.84);
+  color: #12343b;
+  border-color: rgba(18, 52, 59, 0.14);
+}
+
 .poster-content {
   position: relative;
   z-index: 2;

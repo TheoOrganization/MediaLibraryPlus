@@ -12,6 +12,8 @@ import type {
   ScanAutomationOptions,
   ScanProgress,
   ScanSummary,
+  SubtitleGenerationOptions,
+  SubtitleGenerationResult,
   SubtitleScanResult
 } from "../shared/contracts";
 
@@ -119,6 +121,8 @@ const api = {
     ipcRenderer.invoke("subtitle:removeDir", dir),
   scanSubtitleDirs: (): Promise<SubtitleScanResult> =>
     ipcRenderer.invoke("subtitle:scan"),
+  generateSubtitleForMovie: (movieId: string, options: SubtitleGenerationOptions): Promise<SubtitleGenerationResult> =>
+    ipcRenderer.invoke("subtitle:generateForMovie", movieId, options),
 };
 
 contextBridge.exposeInMainWorld("desktopApi", api);

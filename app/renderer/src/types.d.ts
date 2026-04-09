@@ -10,6 +10,8 @@ import type {
   ScanAutomationOptions,
   ScanProgress,
   ScanSummary,
+  SubtitleGenerationOptions,
+  SubtitleGenerationResult,
   SubtitleScanResult
 } from "../../shared/contracts";
 
@@ -61,6 +63,7 @@ declare global {
       addSubtitleDir: () => Promise<AppShellState>;
       removeSubtitleDir: (dir: string) => Promise<AppShellState>;
       scanSubtitleDirs: () => Promise<SubtitleScanResult>;
+      generateSubtitleForMovie: (movieId: string, options: SubtitleGenerationOptions) => Promise<SubtitleGenerationResult>;
     };
   }
 }

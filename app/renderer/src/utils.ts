@@ -69,6 +69,7 @@ export function buildScanStatusMessage(summary: ScanSummary): string {
     const errorSuffix = summary.errors.length > 0 ? ` First issue: ${summary.errors[0]}` : "";
     return `Scan finished, but no video files were found in the selected folder.${errorSuffix}`;
   }
+  const subtitleSearchLogs = summary.subtitleSearchLogs ?? [];
   const scannedFolders = [...summary.scannedRoots.normal, ...summary.scannedRoots.gentle].length;
   const blockedSuffix =
     summary.invalidFiles.length > 0
@@ -80,8 +81,8 @@ export function buildScanStatusMessage(summary: ScanSummary): string {
       ? ` ${additionalIssues} additional issue${additionalIssues === 1 ? "" : "s"} were logged.`
       : "";
   const subtitleSuffix =
-    summary.subtitleSearchLogs.length > 0
-      ? ` Subtitle lookup: ${summary.subtitleSearchLogs[0]}${summary.subtitleSearchLogs.length > 1 ? ` (+${summary.subtitleSearchLogs.length - 1} more)` : ""}`
+    subtitleSearchLogs.length > 0
+      ? ` Subtitle lookup: ${subtitleSearchLogs[0]}${subtitleSearchLogs.length > 1 ? ` (+${subtitleSearchLogs.length - 1} more)` : ""}`
       : "";
   return `Scan complete. ${summary.imported} entries synced across ${summary.discovered} discovered file${summary.discovered === 1 ? "" : "s"} from ${scannedFolders} folder${scannedFolders === 1 ? "" : "s"}.${blockedSuffix}${issueSuffix}${subtitleSuffix}`;
 }

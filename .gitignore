@@ -26,6 +26,10 @@ coverage
 
 # Playwright artifacts
 test-results/
+.playwright-cli/
+
+# Local Copilot workspace artifacts
+.codex/
 
 # Grunt intermediate storage (https://gruntjs.com/creating-plugins#storing-task-files)
 .grunt

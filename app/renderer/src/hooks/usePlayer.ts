@@ -45,6 +45,7 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
   const [playerMuted, setPlayerMuted] = useState(false);
   const [playerCurrentTime, setPlayerCurrentTime] = useState(0);
   const [playerDuration, setPlayerDuration] = useState(0);
+  const [playerPlaybackError, setPlayerPlaybackError] = useState<string | null>(null);
   const [playerSubtitles, setPlayerSubtitles] = useState<OnlineSubtitleResult[]>([]);
   const [playerSubTrackUrl, setPlayerSubTrackUrl] = useState<string | null>(null);
   const [playerSubTrackLang, setPlayerSubTrackLang] = useState<string>("und");
@@ -102,6 +103,11 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
     videoRef.current.muted = playerMuted;
   }, [playerVolume, playerMuted]);
 
+  useEffect(() => {
+    if (!videoRef.current || !playerFileUrl) return;
+    videoRef.current.load();
+  }, [playerFileUrl]);
+
   // Sync playback rate to video element
   useEffect(() => {
     if (videoRef.current) videoRef.current.playbackRate = playerRate;
@@ -153,10 +159,11 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
     setPlayerSubTargetLang("en");
     setPlayerSubDownloadingId(null);
     setPlayerSubHasSearched(false);
+    setPlayerPlaybackError(null);
     setPlayerCurrentTime(0);
     setPlayerDuration(0);
     setPlayerPlaying(false);
-    const fileUrl = await desktopApi.playerGetFileUrl(movie.sourcePath);
+    const fileUrl = await desktopApi.playerGetFileUrl(movie.sourcePath, movie.folderPath);
     setPlayerFileUrl(fileUrl);
     // Auto-load first local subtitle if available
     if (movie.subtitles.length > 0) {
@@ -200,6 +207,25 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
     } catch { /* ignore */ }
     setPlayerSubHasSearched(true);
     setPlayerSubSearching(false);
+  }
+
+  async function convertMovieToMp4(movie: MovieRecord): Promise<boolean> {
+    if (!desktopApi) return false;
+    setPlayerPlaybackError(null);
+    setPlayerPlaying(false);
+    try {
+      const result = await desktopApi.playerConvertToMp4(movie.sourcePath);
+      if (result?.ok && result.url) {
+        setPlayerFileUrl(result.url);
+        return true;
+      }
+      if (result && !result.ok && result.error) {
+        setPlayerPlaybackError(`Conversion failed: ${result.error}`);
+        return false;
+      }
+    } catch { /* ignore */ }
+    setPlayerPlaybackError("Conversion failed. The video could not be transcoded.");
+    return false;
   }
 
   function matchesTargetLanguage(subtitle: OnlineSubtitleResult, targetLang: string): boolean {
@@ -257,6 +283,7 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
     playerMuted, setPlayerMuted,
     playerCurrentTime, setPlayerCurrentTime,
     playerDuration, setPlayerDuration,
+    playerPlaybackError, setPlayerPlaybackError,
     playerSubtitles, setPlayerSubtitles,
     playerSubTrackUrl, setPlayerSubTrackUrl,
     playerSubTrackLang, setPlayerSubTrackLang,
@@ -275,6 +302,7 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
     playerIsFullscreen,
     // Functions
     loadMovieIntoPlayer,
+    convertMovieToMp4,
     applySubtitle,
     handleDownloadSubtitle,
     handleSearchSubtitles,

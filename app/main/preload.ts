@@ -51,6 +51,8 @@ const api = {
     ipcRenderer.invoke("movies:batchMoveMode", movieIds, mode),
   unlockGentle: (pin: string): Promise<{ ok: boolean; message: string }> =>
     ipcRenderer.invoke("auth:unlockGentle", pin),
+  toggleGentle: (): Promise<AppShellState> =>
+    ipcRenderer.invoke("auth:toggleGentle"),
   getActressPhotos: (): Promise<Record<string, string>> =>
     ipcRenderer.invoke("actress:getPhotos"),
   refreshActressPhotos: (): Promise<Record<string, string>> =>
@@ -65,8 +67,10 @@ const api = {
     ipcRenderer.invoke("player:getSettings"),
   playerSaveSettings: (settings: PlayerSettings): Promise<PlayerSettings> =>
     ipcRenderer.invoke("player:saveSettings", settings),
-  playerGetFileUrl: (filePath: string): Promise<string> =>
-    ipcRenderer.invoke("player:getFileUrl", filePath),
+  playerGetFileUrl: (filePath: string, folderPath?: string | null): Promise<string> =>
+    ipcRenderer.invoke("player:getFileUrl", filePath, folderPath ?? null),
+  playerConvertToMp4: (filePath: string): Promise<string | null> =>
+    ipcRenderer.invoke("player:convertToMp4", filePath),
   onScanProgress: (handler: (progress: ScanProgress) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, progress: ScanProgress) => {
       handler(progress);
@@ -88,6 +92,15 @@ const api = {
     ipcRenderer.invoke("subtitle:scan"),
   addVideoFiles: (): Promise<{ added: number; skipped: number }> =>
     ipcRenderer.invoke("movies:addFiles"),
+  onGentleToggled: (handler: (state: AppShellState) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: AppShellState) => {
+      handler(state);
+    };
+    ipcRenderer.on("gentle:toggled", listener);
+    return () => {
+      ipcRenderer.removeListener("gentle:toggled", listener);
+    };
+  },
 };
 
 contextBridge.exposeInMainWorld("desktopApi", api);

@@ -35,6 +35,7 @@ declare global {
       moveMovie: (movieId: string, mode: LibraryMode) => Promise<MovieRecord>;
       moveMovies: (movieIds: string[], mode: LibraryMode) => Promise<MovieRecord[]>;
       unlockGentle: (pin: string) => Promise<{ ok: boolean; message: string }>;
+      toggleGentle: () => Promise<AppShellState>;
       getActressPhotos: () => Promise<Record<string, string>>;
       refreshActressPhotos: () => Promise<Record<string, string>>;
       actressSetPhoto: (name: string) => Promise<Record<string, string>>;
@@ -42,13 +43,15 @@ declare global {
       playerDownloadSubtitle: (url: string) => Promise<string | null>;
       playerGetSettings: () => Promise<PlayerSettings>;
       playerSaveSettings: (settings: PlayerSettings) => Promise<PlayerSettings>;
-      playerGetFileUrl: (filePath: string) => Promise<string>;
+      playerGetFileUrl: (filePath: string, folderPath?: string | null) => Promise<string>;
+      playerConvertToMp4: (filePath: string) => Promise<{ ok: boolean; url?: string; error?: string }>;
       onScanProgress: (handler: (progress: ScanProgress) => void) => () => void;
       resolveDuplicate: (keepPath: string, deletePaths: string[], gentleUnlocked?: boolean) => Promise<{ deleted: number; blocked: number }>;
       addSubtitleDir: () => Promise<AppShellState>;
       removeSubtitleDir: (dir: string) => Promise<AppShellState>;
       scanSubtitleDirs: () => Promise<SubtitleScanResult>;
       addVideoFiles: () => Promise<{ added: number; skipped: number }>;
+      onGentleToggled: (handler: (state: AppShellState) => void) => () => void;
     };
   }
 }

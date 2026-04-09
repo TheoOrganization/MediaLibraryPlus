@@ -209,3 +209,98 @@ function escapeXml(value: string): string {
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&apos;");
 }
+
+/**
+ * Download a poster image from web and save it into the movie folder.
+ * Returns the saved path, or null if download failed.
+ */
+export async function savePosterToFolder(
+  directory: string,
+  posterUrl: string
+): Promise<string | null> {
+  if (!posterUrl.startsWith("http")) return null;
+
+  try {
+    const response = await globalThis.fetch(posterUrl);
+    if (!response.ok) return null;
+    const buffer = Buffer.from(await response.arrayBuffer());
+    const extMatch = posterUrl.match(/\.(jpe?g|png|webp)/i);
+    const ext = extMatch ? extMatch[0].toLowerCase() : ".jpg";
+    const posterPath = path.join(directory, `poster${ext}`);
+    await fs.writeFile(posterPath, buffer);
+    return posterPath;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Parse an existing .nfo XML file and extract movie metadata.
+ */
+export function parseNfoXml(xml: string): {
+  title?: string;
+  videoId?: string;
+  year?: number;
+  actresses?: string[];
+  studio?: string;
+} {
+  const result: {
+    title?: string;
+    videoId?: string;
+    year?: number;
+    actresses?: string[];
+    studio?: string;
+  } = {};
+
+  const titleMatch = xml.match(/<title>([\s\S]*?)<\/title>/);
+  if (titleMatch) result.title = titleMatch[1].trim();
+
+  const idMatch = xml.match(/<id>([\s\S]*?)<\/id>/);
+  if (idMatch) result.videoId = idMatch[1].trim();
+
+  const yearMatch = xml.match(/<year>([\s\S]*?)<\/year>/);
+  if (yearMatch) {
+    const y = parseInt(yearMatch[1].trim(), 10);
+    if (!isNaN(y)) result.year = y;
+  }
+
+  const studioMatch = xml.match(/<studio>([\s\S]*?)<\/studio>/);
+  if (studioMatch) result.studio = studioMatch[1].trim();
+
+  const actorMatches = [...xml.matchAll(/<actor>\s*<name>([\s\S]*?)<\/name>/g)];
+  if (actorMatches.length > 0) {
+    result.actresses = actorMatches.map((m) => m[1].trim()).filter(Boolean);
+  }
+
+  return result;
+}
+
+/**
+ * Read and parse an .nfo sidecar file for a video.
+ * Looks for a file with the same stem or any .nfo in the same directory.
+ */
+export async function readNfoMetadata(videoPath: string): Promise<ReturnType<typeof parseNfoXml>> {
+  const dir = path.dirname(videoPath);
+  const stem = path.basename(videoPath, path.extname(videoPath)).toLowerCase();
+
+  try {
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    // Prefer .nfo with the same stem, fall back to any .nfo in the directory
+    const nfoFiles = entries
+      .filter((e) => e.isFile() && e.name.toLowerCase().endsWith(".nfo"))
+      .sort((a, b) => {
+        const aMatch = a.name.toLowerCase().startsWith(stem) ? 0 : 1;
+        const bMatch = b.name.toLowerCase().startsWith(stem) ? 0 : 1;
+        return aMatch - bMatch;
+      });
+
+    if (nfoFiles.length > 0) {
+      const content = await fs.readFile(path.join(dir, nfoFiles[0].name), "utf8");
+      return parseNfoXml(content);
+    }
+  } catch {
+    // Gracefully ignore read errors
+  }
+
+  return {};
+}

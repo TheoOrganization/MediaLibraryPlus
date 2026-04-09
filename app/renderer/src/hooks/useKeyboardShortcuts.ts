@@ -12,6 +12,7 @@ interface UseKeyboardShortcutsOptions {
   setContextMenu: (v: null) => void;
   setShowScanOptionsPrompt: (v: boolean) => void;
   setShowPinPrompt: (v: boolean) => void;
+  onToggleGentle: () => void;
   setPlayerShowSubPanel: (v: boolean) => void;
   setPlayerShowMovieList: (v: boolean) => void;
   setPlayerPlaying: (v: boolean) => void;
@@ -35,6 +36,7 @@ export function useKeyboardShortcuts({
   setContextMenu,
   setShowScanOptionsPrompt,
   setShowPinPrompt,
+  onToggleGentle,
   setPlayerShowSubPanel,
   setPlayerShowMovieList,
   setPlayerPlaying,
@@ -67,6 +69,12 @@ export function useKeyboardShortcuts({
       if (e.ctrlKey && e.shiftKey && e.key === "G") {
         e.preventDefault();
         openScanOptions("gentle");
+        return;
+      }
+      // Ctrl+Shift+D → toggle Gentle mode on/off
+      if (e.ctrlKey && e.shiftKey && e.key === "D") {
+        e.preventDefault();
+        onToggleGentle();
         return;
       }
       // Escape → close modals / context menu

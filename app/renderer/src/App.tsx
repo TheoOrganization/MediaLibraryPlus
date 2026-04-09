@@ -1,5 +1,4 @@
-import {
-  startTransition,
+import React, {
   useEffect,
   useRef,
   useState
@@ -7,18 +6,9 @@ import {
 import type {
   AppPage,
   AppShellState,
-  DuplicateGroup,
   LibraryMode,
   MovieRecord,
-  ScanAutomationOptions,
-  ScanProgress,
-  ScanSummary,
-  SubtitleScanResult
 } from "../../shared/contracts";
-import {
-  DEFAULT_ORGANIZATION_SETTINGS,
-  ORGANIZATION_TEMPLATE_TOKENS,
-} from "../../shared/organizationTemplates";
 import { AppSidebar } from "./components/AppSidebar";
 import { AppTopBar } from "./components/AppTopBar";
 import { ActressesPage } from "./components/ActressesPage";
@@ -27,7 +17,6 @@ import { HomePage } from "./components/HomePage";
 import { LibraryPage } from "./components/LibraryPage";
 import { SearchPage } from "./components/SearchPage";
 import { DuplicateResolutionModal } from "./components/DuplicateResolutionModal";
-import { MovieTile } from "./components/MovieTile";
 import { PinPromptDialog } from "./components/PinPromptDialog";
 import { PlayerPage } from "./components/PlayerPage";
 import { ScanOptionsDialog } from "./components/ScanOptionsDialog";
@@ -42,6 +31,9 @@ import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { useScanHandlers } from "./hooks/useScanHandlers";
 import { useLibraryActions } from "./hooks/useLibraryActions";
 import { useMediaActions } from "./hooks/useMediaActions";
+import { useBootstrap } from "./hooks/useBootstrap";
+import { useSidebarResize } from "./hooks/useSidebarResize";
+import { useDuplicateResolution } from "./hooks/useDuplicateResolution";
 import {
   buildOrganizationPreview,
   getRejectedStatusLabel,
@@ -152,6 +144,7 @@ export function App() {
     playerMuted, setPlayerMuted,
     playerCurrentTime, setPlayerCurrentTime,
     playerDuration, setPlayerDuration,
+    playerPlaybackError, setPlayerPlaybackError,
     playerSubtitles, setPlayerSubtitles,
     playerSubTrackUrl, setPlayerSubTrackUrl,
     playerSubTrackLang, setPlayerSubTrackLang,
@@ -173,6 +166,7 @@ export function App() {
     handleDownloadSubtitle,
     handleSearchSubtitles,
     navigatePlaylist,
+    convertMovieToMp4,
   } = player;
 
   const activePageRef = useRef(activePage);
@@ -190,34 +184,11 @@ export function App() {
     selectedMovie
   );
 
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [sidebarWidth, setSidebarWidth] = useState(320);
-  const sidebarDragRef = useRef<{ startX: number; startWidth: number } | null>(null);
-
-  function handleSidebarDragStart(event: React.MouseEvent) {
-    if (sidebarCollapsed) return;
-    sidebarDragRef.current = { startX: event.clientX, startWidth: sidebarWidth };
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-
-    function onMove(e: MouseEvent) {
-      if (!sidebarDragRef.current) return;
-      const delta = e.clientX - sidebarDragRef.current.startX;
-      const next = Math.max(180, Math.min(560, sidebarDragRef.current.startWidth + delta));
-      setSidebarWidth(next);
-    }
-
-    function onUp() {
-      sidebarDragRef.current = null;
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    }
-
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-  }
+  const {
+    sidebarCollapsed, setSidebarCollapsed,
+    sidebarWidth,
+    handleSidebarDragStart,
+  } = useSidebarResize();
 
   // ── Handler hooks ─────────────────────────────────────────────────────────
   const {
@@ -287,14 +258,33 @@ export function App() {
     setIsRefreshingActressPhotos,
   });
 
-  useEffect(() => {
-    if (!desktopApi) {
-      setStatusMessage("Desktop bridge unavailable. Restart MLA+ to reconnect preload APIs.");
-      return;
-    }
+  useBootstrap({
+    desktopApi,
+    initFromAppState,
+    setAppState,
+    setMovies,
+    setMovieTotalCount,
+    setMovieLoadOffset,
+    setSelectedMovieId,
+    setAllMoviesPool,
+    setActressPhotos,
+    setPlayerSettings: player.setPlayerSettings,
+    setPlayerVolume: player.setPlayerVolume,
+    setStatusMessage,
+  });
 
-    void bootstrap();
-  }, [desktopApi]);
+  const {
+    resolveGroup: handleResolveGroup,
+    resolveAll: handleResolveAll,
+    skipAll: handleSkipAllDuplicates,
+  } = useDuplicateResolution({
+    desktopApi,
+    appState,
+    duplicateGroups,
+    duplicateSelections,
+    setDuplicateGroups,
+    setStatusMessage,
+  });
 
   // ── Keyboard shortcuts ───────────────────────────────────────────────────
   useKeyboardShortcuts({
@@ -308,6 +298,22 @@ export function App() {
     setContextMenu,
     setShowScanOptionsPrompt,
     setShowPinPrompt,
+    onToggleGentle: async () => {
+      if (!desktopApi) return;
+      const nextState = await desktopApi.toggleGentle();
+      setAppState(nextState);
+      settings.initFromAppState(nextState);
+      await refreshMovies(deferredSearch);
+      // If gentle mode was just disabled and the actress filter was on "gentle", reset to "all"
+      if (!nextState.gentleUnlocked && actressModeFilter === "gentle") {
+        setActressModeFilter("all");
+      }
+      setStatusMessage(
+        nextState.gentleUnlocked
+          ? "Gentle mode enabled."
+          : "Gentle mode disabled."
+      );
+    },
     setPlayerShowSubPanel,
     setPlayerShowMovieList,
     setPlayerPlaying,
@@ -320,53 +326,24 @@ export function App() {
     openScanOptions,
   });
 
-  async function bootstrap(): Promise<void> {
+  // ── Listen for globalShortcut gentle toggle from main process ───────────
+  useEffect(() => {
     if (!desktopApi) return;
-
-    const shellState = await desktopApi.getAppState();
-    setAppState(shellState);
-    initFromAppState(shellState);
-
-    // Load first page of movies immediately
-    try {
-      const [firstPage, total] = await Promise.all([
-        desktopApi.listMovies(undefined, PAGE_SIZE, 0),
-        desktopApi.countMovies()
-      ]);
-      startTransition(() => {
-        setMovies(firstPage);
-        setMovieTotalCount(total);
-        setMovieLoadOffset(firstPage.length);
-        if (firstPage.length > 0) setSelectedMovieId(firstPage[0].id);
-      });
+    const cleanup = desktopApi.onGentleToggled(async (nextState) => {
+      setAppState(nextState);
+      settings.initFromAppState(nextState);
+      await refreshMovies(deferredSearch);
+      if (!nextState.gentleUnlocked && actressModeFilter === "gentle") {
+        setActressModeFilter("all");
+      }
       setStatusMessage(
-        total > 0
-          ? `Library ready — ${total} movie${total === 1 ? "" : "s"} total, showing first ${firstPage.length}.`
-          : "Desktop shell ready. Choose a media folder and scan it."
+        nextState.gentleUnlocked
+          ? "Gentle mode enabled."
+          : "Gentle mode disabled."
       );
-    } catch {
-      setStatusMessage("Desktop shell ready. Choose a media folder and scan it.");
-    }
-
-    // Load all movies pool for actress directory in background
-    try {
-      const allMovies = await desktopApi.listAllMovies();
-      setAllMoviesPool(allMovies);
-    } catch { /* not critical */ }
-
-    // Load cached actress photos
-    try {
-      const photos = await desktopApi.getActressPhotos();
-      setActressPhotos(photos);
-    } catch { /* not critical */ }
-
-    // Load player settings
-    try {
-      const ps = await desktopApi.playerGetSettings();
-      player.setPlayerSettings(ps);
-      player.setPlayerVolume(ps.defaultVolume);
-    } catch { /* not critical */ }
-  }
+    });
+    return cleanup;
+  }, [desktopApi]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!desktopApi) {
     return (
@@ -438,7 +415,7 @@ export function App() {
             selectedMovieId={selectedMovieId}
             selectedIdSet={selectedIdSet}
             isScanning={isScanning}
-            gridRef={gridRef}
+            gridRef={gridRef as React.RefObject<HTMLDivElement>}
             handleGridMouseDown={handleGridMouseDown}
             handleTileClick={handleTileClick}
             toggleSelected={toggleSelected}
@@ -469,6 +446,7 @@ export function App() {
             changeActressGridCols={changeActressGridCols}
             actressModeFilter={actressModeFilter}
             setActressModeFilter={setActressModeFilter}
+            gentleUnlocked={appState?.gentleUnlocked ?? false}
             isRefreshingActressPhotos={isRefreshingActressPhotos}
             setIsRefreshingActressPhotos={setIsRefreshingActressPhotos}
             actressPhotos={actressPhotos}
@@ -488,9 +466,9 @@ export function App() {
             movies={movies}
             allMoviesPool={allMoviesPool}
             playerMovieId={playerMovieId}
-            videoRef={videoRef}
-            playerContainerRef={playerContainerRef}
-            playerConfigRef={playerConfigRef}
+            videoRef={videoRef as React.RefObject<HTMLVideoElement>}
+            playerContainerRef={playerContainerRef as React.RefObject<HTMLElement>}
+            playerConfigRef={playerConfigRef as React.RefObject<HTMLElement>}
             playerFileUrl={playerFileUrl}
             playerPlaying={playerPlaying}
             playerMuted={playerMuted}
@@ -498,6 +476,7 @@ export function App() {
             playerRate={playerRate}
             playerCurrentTime={playerCurrentTime}
             playerDuration={playerDuration}
+            playerPlaybackError={playerPlaybackError}
             playerIsFullscreen={playerIsFullscreen}
             playerSettings={playerSettings}
             playerShowConfig={playerShowConfig}
@@ -517,6 +496,7 @@ export function App() {
             setPlayerRate={setPlayerRate}
             setPlayerCurrentTime={setPlayerCurrentTime}
             setPlayerDuration={setPlayerDuration}
+            setPlayerPlaybackError={setPlayerPlaybackError}
             setPlayerSettings={setPlayerSettings}
             setPlayerShowConfig={setPlayerShowConfig}
             setPlayerShowMovieList={setPlayerShowMovieList}
@@ -531,8 +511,10 @@ export function App() {
             applySubtitle={applySubtitle}
             handleSearchSubtitles={handleSearchSubtitles}
             handleDownloadSubtitle={handleDownloadSubtitle}
+            convertMovieToMp4={convertMovieToMp4}
             playerSaveSettings={async (s) => { await desktopApi?.playerSaveSettings(s); }}
             playerDownloadSubtitleFile={async (url) => desktopApi?.playerDownloadSubtitle(url) ?? null}
+            playerOpenFile={async (filePath) => { await desktopApi?.openFile(filePath); }}
           />
         )}
 
@@ -648,29 +630,9 @@ export function App() {
           onSelectFile={(groupKey, filePath) =>
             setDuplicateSelections((s) => ({ ...s, [groupKey]: filePath }))
           }
-          onResolveGroup={async (groupKey) => {
-            if (!desktopApi) return;
-            const group = duplicateGroups.find((g) => g.key === groupKey);
-            if (!group) return;
-            const keepPath = duplicateSelections[groupKey] ?? group.files[0].path;
-            const deletePaths = group.files.map((f) => f.path).filter((p) => p !== keepPath);
-            const result = await desktopApi.resolveDuplicate(keepPath, deletePaths, appState?.gentleUnlocked);
-            if (result.blocked > 0) setStatusMessage(`${result.blocked} gentle-library file(s) removed from library but not deleted (unlock to delete).`);
-            setDuplicateGroups((prev) => prev.filter((g) => g.key !== groupKey));
-          }}
-          onResolveAll={async () => {
-            if (!desktopApi) return;
-            let totalBlocked = 0;
-            for (const group of duplicateGroups) {
-              const keepPath = duplicateSelections[group.key] ?? group.files[0].path;
-              const deletePaths = group.files.map((f) => f.path).filter((p) => p !== keepPath);
-              const result = await desktopApi.resolveDuplicate(keepPath, deletePaths, appState?.gentleUnlocked);
-              totalBlocked += result.blocked;
-            }
-            if (totalBlocked > 0) setStatusMessage(`${totalBlocked} gentle-library file(s) removed from library but not deleted (unlock to delete).`);
-            setDuplicateGroups([]);
-          }}
-          onSkipAll={() => setDuplicateGroups([])}
+          onResolveGroup={(groupKey) => void handleResolveGroup(groupKey)}
+          onResolveAll={() => void handleResolveAll()}
+          onSkipAll={handleSkipAllDuplicates}
         />
       )}
     </div>

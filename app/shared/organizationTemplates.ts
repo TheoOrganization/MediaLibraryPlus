@@ -17,8 +17,8 @@ export interface OrganizationTemplateSample {
 }
 
 export const DEFAULT_ORGANIZATION_SETTINGS: OrganizationSettings = {
-  normalPathTemplate: "{title} ({year})",
-  gentlePathTemplate: "{studio}/{actress}/{dvdId}",
+  normalPathTemplate: "{actress}/{dvdId}",
+  gentlePathTemplate: "{actress}/{dvdId}",
   fileNameTemplate: "{dvdId}",
   normalLibraryPath: "",
   gentleLibraryPath: ""

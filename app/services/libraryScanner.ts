@@ -12,6 +12,8 @@ import {
   buildTargetSubtitlePath,
   buildTargetVideoPath,
   ensureLibraryTargetDirectory,
+  readNfoMetadata,
+  savePosterToFolder,
   writeMovieNfo
 } from "./libraryLayout";
 import type {
@@ -276,7 +278,15 @@ export async function scanLibraries(
           candidate.mode,
           candidate.parsed.videoId
         );
-        const actresses = onlineMetadata?.actresses ?? [];
+        // Read .nfo sidecar for metadata (actresses, title, etc.)
+        const nfoData = await readNfoMetadata(candidate.videoFile);
+
+        // Merge actress info: online > nfo > empty
+        const actresses = onlineMetadata?.actresses?.length
+          ? onlineMetadata.actresses
+          : nfoData.actresses?.length
+            ? nfoData.actresses
+            : [];
 
         // Fetch actress profile photos in background (best-effort)
         if (actresses.length > 0) {
@@ -291,10 +301,10 @@ export async function scanLibraries(
           root: candidate.root,
           videoPath: candidate.videoFile,
           title: candidate.parsed.title,
-          year: candidate.parsed.year,
-          videoId: candidate.parsed.videoId,
+          year: candidate.parsed.year ?? nfoData.year ?? null,
+          videoId: candidate.parsed.videoId ?? nfoData.videoId ?? null,
           actresses,
-          modelName: onlineMetadata?.modelName ?? null,
+          modelName: onlineMetadata?.modelName ?? nfoData.studio ?? null,
           subtitles,
           organizationSettings,
           scanOptions
@@ -347,6 +357,16 @@ export async function scanLibraries(
           });
         } catch (error) {
           errors.push(`${candidate.mode}:${processed.videoPath} - ${formatError(error)}`);
+        }
+
+        // Save poster image file into the movie folder
+        try {
+          const posterMovie = database.getMovie(movieId);
+          if (posterMovie?.posterUrl?.startsWith("http")) {
+            await savePosterToFolder(processed.folderPath, posterMovie.posterUrl);
+          }
+        } catch {
+          // Best-effort — ignore poster save failures
         }
       } catch (error) {
         skipped += 1;
@@ -454,18 +474,20 @@ async function applyProcessingOptions(params: {
   let currentFolderPath = path.dirname(currentVideoPath);
   let currentSubtitles = [...params.subtitles];
   const originalVideoDirectory = path.dirname(params.videoPath);
-  const needsOrganizedPlacement =
-    params.libraryMode === "gentle" ||
-    params.scanOptions.moveRename ||
-    params.scanOptions.resolveLongPath ||
-    params.scanOptions.autoConvertToMp4;
+  const workspaceRoot =
+    params.libraryMode === "gentle"
+      ? params.organizationSettings.gentleLibraryPath
+      : params.organizationSettings.normalLibraryPath;
+  const targetRoot = workspaceRoot.trim() || params.root;
+  // Always organize: rename + move into structured library folders
+  const needsOrganizedPlacement = true;
 
   if (
     params.scanOptions.autoConvertToMp4 &&
     path.extname(currentVideoPath).toLowerCase() !== ".mp4"
   ) {
     const convertDirectory = needsOrganizedPlacement
-      ? await ensureLibraryTargetDirectory(params.root, {
+      ? await ensureLibraryTargetDirectory(targetRoot, {
           libraryMode: params.libraryMode,
           title: params.title,
           year: params.year,
@@ -502,7 +524,7 @@ async function applyProcessingOptions(params: {
 
   if (needsOrganizedPlacement) {
     try {
-      const targetDirectory = await ensureLibraryTargetDirectory(params.root, {
+      const targetDirectory = await ensureLibraryTargetDirectory(targetRoot, {
         libraryMode: params.libraryMode,
         title: params.title,
         year: params.year,
@@ -574,7 +596,8 @@ async function applyProcessingOptions(params: {
     currentSubtitles = movedSubtitles;
   }
 
-  if (params.libraryMode === "gentle" && needsOrganizedPlacement) {
+  // Write .nfo sidecar for all library modes
+  if (needsOrganizedPlacement) {
     try {
       await writeMovieNfo({
         directory: currentFolderPath,
@@ -814,10 +837,10 @@ function parseMetadata(stem: string): ParsedMetadata {
 }
 
 async function resolveOnlineImportMetadata(
-  mode: LibraryMode,
+  _mode: LibraryMode,
   videoId: string | null
 ): Promise<OnlineMovieMetadata | null> {
-  if (mode !== "gentle" || !videoId) {
+  if (!videoId) {
     return null;
   }
 

@@ -1,12 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
-import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, protocol, shell } from "electron";
 import { DatabaseClient } from "../database/database";
 import { moveMovieToMode } from "../services/fileService";
 import { DEFAULT_SCAN_OPTIONS, scanLibraries, createCancelToken, registerLocalFiles, type CancelToken } from "../services/libraryScanner";
 import { extractVideoIdCandidates } from "../shared/videoId";
 import { VIDEO_EXTENSIONS } from "../shared/contracts";
 import { enrichMoviePoster } from "../services/metadataService";
+import { runFfmpeg } from "../services/ffmpegService";
 import type {
   AppShellState,
   MetadataSettings,
@@ -28,6 +30,17 @@ let mainWindow: BrowserWindow | null = null;
 let database: DatabaseClient;
 let gentleUnlocked = false;
 let activeScanToken: CancelToken | null = null;
+
+protocol.registerSchemesAsPrivileged([{
+  scheme: "mla-media",
+  privileges: {
+    standard: true,
+    secure: true,
+    supportFetchAPI: true,
+    corsEnabled: true,
+    stream: true
+  }
+}]);
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -97,6 +110,16 @@ function buildCancelledProgress(mode: ScanMode): ScanProgress {
     skipped: 0,
     message: "Folder selection was cancelled."
   };
+}
+
+function buildTranscodeOutputPath(sourcePath: string): string {
+  const cacheDir = path.join(app.getPath("userData"), "player-cache");
+  fs.mkdirSync(cacheDir, { recursive: true });
+  const stat = fs.statSync(sourcePath);
+  const baseName = path.basename(sourcePath, path.extname(sourcePath));
+  const safeBase = baseName.replace(/[^a-z0-9]+/gi, "_").replace(/^_+|_+$/g, "").slice(0, 60) || "video";
+  const signature = `${stat.size}-${Math.floor(stat.mtimeMs)}`;
+  return path.join(cacheDir, `${safeBase}-${signature}.mp4`);
 }
 
 function resolveTargetMode(options: ScanAutomationOptions): LibraryMode {
@@ -360,13 +383,9 @@ function registerHandlers(): void {
       return emptyScanSummary();
     }
 
-    const currentRoots = database.getRoots();
-    const nextRoots = {
-      ...currentRoots,
-      [targetMode]: Array.from(new Set([...currentRoots[targetMode], ...result.filePaths]))
-    };
-    database.setRoots(nextRoots);
-
+    // The picked folder is the SOURCE — don't save it as a library root.
+    // Files will be moved into the configured library path (from organization settings).
+    // If no library path is configured, the source folder acts as the de-facto root.
     const rootsToScan: LibraryRoots =
       targetMode === "normal"
         ? { normal: result.filePaths, gentle: [] }
@@ -475,12 +494,17 @@ function registerHandlers(): void {
     };
   });
 
+  ipcMain.handle("auth:toggleGentle", async () => {
+    gentleUnlocked = !gentleUnlocked;
+    return buildShellState();
+  });
+
   ipcMain.handle("actress:getPhotos", async () => {
     return database.getAllActressPhotos();
   });
 
   ipcMain.handle("actress:refreshPhotos", async () => {
-    const { enrichActressPhotos } = await import("../services/metadataService");
+    const { enrichActressPhotos } = await import("../services/metadataService.js");
     const allMovies = database.listMovies({ includeGentle: true, query: "" });
     const names = new Set<string>();
     for (const movie of allMovies) {
@@ -524,10 +548,48 @@ function registerHandlers(): void {
     return settings;
   });
 
-  ipcMain.handle("player:getFileUrl", (_event, filePath: string): string => {
-    // Convert Windows backslashes and return file:// URL for the renderer
-    const normalized = filePath.replace(/\\/g, "/");
-    return `file:///${normalized}`;
+  ipcMain.handle("player:getFileUrl", (_event, filePath: string, folderPath?: string | null): string => {
+    const resolvedPath =
+      path.isAbsolute(filePath)
+        ? filePath
+        : folderPath
+          ? path.join(folderPath, filePath)
+          : filePath;
+    const fileUrl = pathToFileURL(path.resolve(resolvedPath)).href;
+    return fileUrl.replace(/^file:/, "mla-media:");
+  });
+
+  ipcMain.handle("player:convertToMp4", async (_event, filePath: string): Promise<{ ok: boolean; url?: string; error?: string }> => {
+    try {
+      const outputPath = buildTranscodeOutputPath(filePath);
+      if (!fs.existsSync(outputPath) || fs.statSync(outputPath).size === 0) {
+        await runFfmpeg([
+          "-y",
+          "-i",
+          filePath,
+          "-c:v",
+          "libx264",
+          "-preset",
+          "veryfast",
+          "-crf",
+          "23",
+          "-pix_fmt",
+          "yuv420p",
+          "-c:a",
+          "aac",
+          "-b:a",
+          "192k",
+          outputPath
+        ]);
+      }
+      const fileUrl = pathToFileURL(outputPath).href;
+      return { ok: true, url: fileUrl.replace(/^file:/, "mla-media:") };
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : "Unknown conversion error"
+      };
+    }
   });
 
   ipcMain.handle("actress:setPhoto", async (_event, actressName: string): Promise<Record<string, string>> => {
@@ -703,8 +765,35 @@ app.commandLine.appendSwitch("disable-http-cache");
 app.whenReady().then(() => {
   const databasePath = path.join(app.getPath("userData"), "mla-plus.db");
   database = new DatabaseClient(databasePath);
+  protocol.registerFileProtocol("mla-media", (request, callback) => {
+    try {
+      const parsed = new URL(request.url);
+      let filePath: string;
+
+      if (process.platform === "win32" && /^[a-z]$/i.test(parsed.hostname)) {
+        const drive = `${parsed.hostname.toUpperCase()}:`;
+        const normalizedPath = decodeURIComponent(parsed.pathname).replace(/\//g, path.sep);
+        filePath = path.normalize(`${drive}${normalizedPath}`);
+      } else if (process.platform === "win32" && /^\/[a-z]:/i.test(parsed.pathname)) {
+        filePath = path.normalize(decodeURIComponent(parsed.pathname.slice(1)).replace(/\//g, path.sep));
+      } else {
+        const fileUrl = request.url.replace(/^mla-media:/, "file:");
+        filePath = fileURLToPath(fileUrl);
+      }
+
+      callback({ path: filePath });
+    } catch {
+      callback({ error: -6 });
+    }
+  });
   registerHandlers();
   createWindow();
+
+  // Register global shortcut for Ctrl+Shift+D → toggle gentle mode
+  globalShortcut.register("CommandOrControl+Shift+D", () => {
+    gentleUnlocked = !gentleUnlocked;
+    mainWindow?.webContents.send("gentle:toggled", buildShellState());
+  });
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {
@@ -714,6 +803,7 @@ app.whenReady().then(() => {
 });
 
 app.on("window-all-closed", () => {
+  globalShortcut.unregisterAll();
   if (process.platform !== "darwin") {
     app.quit();
   }

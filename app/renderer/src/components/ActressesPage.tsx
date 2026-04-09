@@ -19,6 +19,7 @@ interface ActressesPageProps {
   changeActressGridCols: (cols: number) => void;
   actressModeFilter: "all" | LibraryMode;
   setActressModeFilter: (mode: "all" | LibraryMode) => void;
+  gentleUnlocked: boolean;
   isRefreshingActressPhotos: boolean;
   setIsRefreshingActressPhotos: (v: boolean) => void;
   actressPhotos: Record<string, string>;
@@ -40,6 +41,7 @@ export function ActressesPage({
   changeActressGridCols,
   actressModeFilter,
   setActressModeFilter,
+  gentleUnlocked,
   isRefreshingActressPhotos,
   allMoviesPool,
   movies,
@@ -171,27 +173,30 @@ export function ActressesPage({
         </div>
         {/* Mode filter tabs */}
         <div className="actress-mode-tabs">
-          {(["all", "normal", "gentle"] as const).map((mode) => (
-            <button
-              key={mode}
-              className={`actress-mode-tab${actressModeFilter === mode ? " active" : ""}`}
-              onClick={() => {
-                setActressModeFilter(mode);
-                setSelectedActress(null);
-              }}
-              type="button"
-            >
-              {mode === "all" ? "All" : mode === "normal" ? "📂 Normal" : "🔒 Gentle"}
-              <span className="actress-mode-count">
-                {mode === "all"
-                  ? allMoviesPool.length || movies.length
-                  : (allMoviesPool.length > 0 ? allMoviesPool : movies).filter(
-                      (m) => m.libraryMode === mode
-                    ).length}{" "}
-                titles
-              </span>
-            </button>
-          ))}
+          {(["all", "normal", ...(gentleUnlocked ? ["gentle" as const] : [])] as const).map((mode) => {
+            const pool = allMoviesPool.length > 0 ? allMoviesPool : movies;
+            const visiblePool = gentleUnlocked ? pool : pool.filter((m) => m.libraryMode !== "gentle");
+            const count =
+              mode === "all"
+                ? visiblePool.length
+                : visiblePool.filter((m) => m.libraryMode === mode).length;
+            return (
+              <button
+                key={mode}
+                className={`actress-mode-tab${actressModeFilter === mode ? " active" : ""}`}
+                onClick={() => {
+                  setActressModeFilter(mode);
+                  setSelectedActress(null);
+                }}
+                type="button"
+              >
+                {mode === "all" ? "All" : mode === "normal" ? "📂 Normal" : "🔒 Gentle"}
+                <span className="actress-mode-count">
+                  {count} titles
+                </span>
+              </button>
+            );
+          })}
         </div>
         {actressDirectory.length > 0 ? (
           <div

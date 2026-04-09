@@ -61,6 +61,12 @@ export interface SubtitleScanResult {
   unmatched: number;
 }
 
+export interface ConvertVideoResult {
+  ok: boolean;
+  url?: string;
+  error?: string;
+}
+
 export interface AppShellState {
   version: string;
   platform: string;

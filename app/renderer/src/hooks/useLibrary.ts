@@ -89,7 +89,9 @@ export function useLibrary({
   );
 
   const actressDirectory = useMemo(() => {
-    const pool = allMoviesPool.length > 0 ? allMoviesPool : movies;
+    const raw = allMoviesPool.length > 0 ? allMoviesPool : movies;
+    // When gentle mode is locked, exclude gentle-library movies entirely
+    const pool = gentleUnlocked ? raw : raw.filter((m) => m.libraryMode !== "gentle");
     const filtered =
       actressModeFilter === "all"
         ? pool
@@ -143,7 +145,7 @@ export function useLibrary({
         modes: Array.from(info.modes) as LibraryMode[],
       }))
       .sort((a, b) => b.count - a.count);
-  }, [allMoviesPool, movies, actressModeFilter, actressPhotos]);
+  }, [allMoviesPool, movies, actressModeFilter, actressPhotos, gentleUnlocked]);
 
   // Reset pagination and refresh when search or gentle-lock status changes
   useEffect(() => {

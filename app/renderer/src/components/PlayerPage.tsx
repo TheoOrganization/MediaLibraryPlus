@@ -1,4 +1,5 @@
 import type React from "react";
+import { useState } from "react";
 import type { MovieRecord, OnlineSubtitleResult, PlayerSettings } from "../../../shared/contracts";
 import { formatTime } from "../utils";
 import { extractStrictJavVideoIdCandidates, extractVideoIdCandidates } from "../../../shared/videoId";
@@ -22,6 +23,7 @@ interface PlayerPageProps {
   playerRate: number;
   playerCurrentTime: number;
   playerDuration: number;
+  playerPlaybackError: string | null;
   playerIsFullscreen: boolean;
   playerSettings: PlayerSettings;
 
@@ -47,6 +49,7 @@ interface PlayerPageProps {
   setPlayerRate: (v: number) => void;
   setPlayerCurrentTime: (v: number) => void;
   setPlayerDuration: (v: number) => void;
+  setPlayerPlaybackError: (v: string | null) => void;
   setPlayerSettings: React.Dispatch<React.SetStateAction<PlayerSettings>>;
   setPlayerShowConfig: React.Dispatch<React.SetStateAction<boolean>>;
   setPlayerShowMovieList: React.Dispatch<React.SetStateAction<boolean>>;
@@ -63,10 +66,12 @@ interface PlayerPageProps {
   applySubtitle: (content: string, lang: string) => void;
   handleSearchSubtitles: (videoId: string) => Promise<void>;
   handleDownloadSubtitle: (sub: OnlineSubtitleResult) => Promise<void>;
+  convertMovieToMp4: (movie: MovieRecord) => Promise<boolean>;
 
   // desktop api (for subtitle local load + save settings)
   playerSaveSettings: (settings: PlayerSettings) => Promise<void>;
   playerDownloadSubtitleFile: (url: string) => Promise<string | null>;
+  playerOpenFile: (filePath: string) => Promise<void>;
 }
 
 export function PlayerPage({
@@ -83,6 +88,7 @@ export function PlayerPage({
   playerRate,
   playerCurrentTime,
   playerDuration,
+  playerPlaybackError,
   playerIsFullscreen,
   playerSettings,
   playerShowConfig,
@@ -102,6 +108,7 @@ export function PlayerPage({
   setPlayerRate,
   setPlayerCurrentTime,
   setPlayerDuration,
+  setPlayerPlaybackError,
   setPlayerSettings,
   setPlayerShowConfig,
   setPlayerShowMovieList,
@@ -116,9 +123,12 @@ export function PlayerPage({
   applySubtitle,
   handleSearchSubtitles,
   handleDownloadSubtitle,
+  convertMovieToMp4,
   playerSaveSettings,
   playerDownloadSubtitleFile,
+  playerOpenFile,
 }: PlayerPageProps) {
+  const [isConverting, setIsConverting] = useState(false);
   const playerMovie = movies.find((m) => m.id === playerMovieId) ?? null;
   const allPlayerMovies = allMoviesPool.length > 0 ? allMoviesPool : movies;
   const currentVideoSearchId = (() => {
@@ -208,14 +218,27 @@ export function PlayerPage({
               ref={videoRef}
               className="player-video"
               src={playerFileUrl}
+              controls={Boolean(playerPlaybackError)}
+              preload="metadata"
+              playsInline
               muted={playerMuted}
-              onPlay={() => setPlayerPlaying(true)}
+              onPlay={() => { setPlayerPlaying(true); setPlayerPlaybackError(null); }}
               onPause={() => setPlayerPlaying(false)}
               onTimeUpdate={() => setPlayerCurrentTime(videoRef.current?.currentTime ?? 0)}
               onDurationChange={() => setPlayerDuration(videoRef.current?.duration ?? 0)}
               onLoadedMetadata={() => {
-                if (!videoRef.current) return;
-                void videoRef.current.play().catch(() => {});
+                setPlayerPlaybackError(null);
+              }}
+              onError={() => {
+                const mediaError = videoRef.current?.error;
+                const message =
+                  mediaError?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
+                    ? "This video format is not supported by the built-in player."
+                    : mediaError?.code === MediaError.MEDIA_ERR_DECODE
+                      ? "The video could not be decoded."
+                      : "The video failed to load.";
+                setPlayerPlaybackError(message);
+                setPlayerPlaying(false);
               }}
               onEnded={() => {
                 setPlayerPlaying(false);
@@ -239,6 +262,36 @@ export function PlayerPage({
           ) : (
             <div className="player-empty">
               <p>▶ Select a movie to start playing</p>
+            </div>
+          )}
+          {playerPlaybackError && (
+            <div className="player-error">
+              <strong>Playback error</strong>
+              <p>{playerPlaybackError}</p>
+              <div className="player-error-actions">
+                <button className="player-btn" type="button" onClick={() => { if (playerMovie) void loadMovieIntoPlayer(playerMovie); }}>
+                  Retry
+                </button>
+                {playerMovie && (
+                  <button
+                    className="player-btn"
+                    type="button"
+                    disabled={isConverting}
+                    onClick={async () => {
+                      setIsConverting(true);
+                      await convertMovieToMp4(playerMovie);
+                      setIsConverting(false);
+                    }}
+                  >
+                    {isConverting ? "Converting…" : "Convert to MP4 and play"}
+                  </button>
+                )}
+                {playerMovie && (
+                  <button className="player-btn" type="button" onClick={() => void playerOpenFile(playerMovie.sourcePath)}>
+                    Open in system player
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>

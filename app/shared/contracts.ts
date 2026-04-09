@@ -52,6 +52,12 @@ export interface PlayerSettings {
   videoFilterStrength: number;
 }
 
+export interface PlaybackCheckpoint {
+  movieId: string;
+  positionSeconds: number;
+  updatedAt: string;
+}
+
 export interface MovieRecord {
   id: string;
   title: string;

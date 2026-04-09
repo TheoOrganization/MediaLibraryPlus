@@ -179,6 +179,7 @@ export function App() {
     playerContainerRef,
     playerConfigRef,
     playerMovieIdRef,
+    pendingRestorePositionRef,
     playerMovieId, setPlayerMovieId,
     playerFileUrl, setPlayerFileUrl,
     playerPlaying, setPlayerPlaying,
@@ -203,6 +204,8 @@ export function App() {
     playerShowConfig, setPlayerShowConfig,
     playerIsFullscreen,
     loadMovieIntoPlayer,
+    handlePlaybackTimeUpdate,
+    handlePlaybackEnded,
     applySubtitle,
     handleDownloadSubtitle,
     handleSearchSubtitles,
@@ -651,6 +654,9 @@ export function App() {
             applySubtitle={applySubtitle}
             handleSearchSubtitles={handleSearchSubtitles}
             handleDownloadSubtitle={handleDownloadSubtitle}
+            pendingRestorePositionRef={pendingRestorePositionRef}
+            handlePlaybackTimeUpdate={handlePlaybackTimeUpdate}
+            handlePlaybackEnded={handlePlaybackEnded}
             playerSaveSettings={async (s) => { await desktopApi?.playerSaveSettings(s); }}
             playerDownloadSubtitleFile={async (url) => desktopApi?.playerDownloadSubtitle(url) ?? null}
           />

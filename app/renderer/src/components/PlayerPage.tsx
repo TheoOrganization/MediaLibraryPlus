@@ -37,6 +37,7 @@ interface PlayerPageProps {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   playerContainerRef: React.RefObject<HTMLElement | null>;
   playerConfigRef: React.RefObject<HTMLElement | null>;
+  pendingRestorePositionRef: React.RefObject<number | null>;
 
   // playback state
   playerFileUrl: string | null;
@@ -87,6 +88,8 @@ interface PlayerPageProps {
   applySubtitle: (content: string, lang: string) => void;
   handleSearchSubtitles: (videoId: string) => Promise<void>;
   handleDownloadSubtitle: (sub: OnlineSubtitleResult) => Promise<void>;
+  handlePlaybackTimeUpdate: (positionSeconds: number) => Promise<void>;
+  handlePlaybackEnded: () => Promise<void>;
 
   // desktop api (for subtitle local load + save settings)
   playerSaveSettings: (settings: PlayerSettings) => Promise<void>;
@@ -100,6 +103,7 @@ export function PlayerPage({
   videoRef,
   playerContainerRef,
   playerConfigRef,
+  pendingRestorePositionRef,
   playerFileUrl,
   playerPlaying,
   playerMuted,
@@ -140,6 +144,8 @@ export function PlayerPage({
   applySubtitle,
   handleSearchSubtitles,
   handleDownloadSubtitle,
+  handlePlaybackTimeUpdate,
+  handlePlaybackEnded,
   playerSaveSettings,
   playerDownloadSubtitleFile,
 }: PlayerPageProps) {
@@ -316,14 +322,28 @@ export function PlayerPage({
               muted={playerMuted}
               onPlay={() => setPlayerPlaying(true)}
               onPause={() => setPlayerPlaying(false)}
-              onTimeUpdate={() => setPlayerCurrentTime(videoRef.current?.currentTime ?? 0)}
+              onTimeUpdate={() => {
+                const nextTime = videoRef.current?.currentTime ?? 0;
+                setPlayerCurrentTime(nextTime);
+                void handlePlaybackTimeUpdate(nextTime);
+              }}
               onDurationChange={() => setPlayerDuration(videoRef.current?.duration ?? 0)}
               onLoadedMetadata={() => {
                 if (!videoRef.current) return;
+                const restorePosition = pendingRestorePositionRef.current;
+                if (typeof restorePosition === "number" && restorePosition > 0) {
+                  videoRef.current.currentTime = Math.min(
+                    restorePosition,
+                    Math.max((videoRef.current.duration || restorePosition) - 1, 0)
+                  );
+                  setPlayerCurrentTime(videoRef.current.currentTime);
+                  pendingRestorePositionRef.current = null;
+                }
                 void videoRef.current.play().catch(() => {});
               }}
               onEnded={() => {
                 setPlayerPlaying(false);
+                void handlePlaybackEnded();
                 if (playerSettings.autoPlayNext) {
                   navigatePlaylist(1);
                 }

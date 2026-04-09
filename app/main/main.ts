@@ -823,6 +823,18 @@ function registerHandlers(): void {
     return settings;
   });
 
+  ipcMain.handle("player:getPlaybackCheckpoint", (_event, movieId: string) => {
+    return database.getPlaybackCheckpoint(movieId);
+  });
+
+  ipcMain.handle("player:savePlaybackCheckpoint", (_event, movieId: string, positionSeconds: number) => {
+    return database.savePlaybackCheckpoint(movieId, positionSeconds);
+  });
+
+  ipcMain.handle("player:clearPlaybackCheckpoint", (_event, movieId: string) => {
+    database.clearPlaybackCheckpoint(movieId);
+  });
+
   ipcMain.handle("player:getFileUrl", (_event, filePath: string): string => {
     // Convert Windows backslashes and return file:// URL for the renderer
     const normalized = filePath.replace(/\\/g, "/");

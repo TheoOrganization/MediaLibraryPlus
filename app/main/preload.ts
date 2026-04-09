@@ -7,6 +7,7 @@ import type {
   MovieRecord,
   OnlineSubtitleResult,
   OrganizationSettings,
+  PlaybackCheckpoint,
   PlayerSettings,
   PosterBackfillSummary,
   ScanAutomationOptions,
@@ -91,6 +92,12 @@ const api = {
     ipcRenderer.invoke("player:getSettings"),
   playerSaveSettings: (settings: PlayerSettings): Promise<PlayerSettings> =>
     ipcRenderer.invoke("player:saveSettings", settings),
+  playerGetPlaybackCheckpoint: (movieId: string): Promise<PlaybackCheckpoint | null> =>
+    ipcRenderer.invoke("player:getPlaybackCheckpoint", movieId),
+  playerSavePlaybackCheckpoint: (movieId: string, positionSeconds: number): Promise<PlaybackCheckpoint> =>
+    ipcRenderer.invoke("player:savePlaybackCheckpoint", movieId, positionSeconds),
+  playerClearPlaybackCheckpoint: (movieId: string): Promise<void> =>
+    ipcRenderer.invoke("player:clearPlaybackCheckpoint", movieId),
   playerGetFileUrl: (filePath: string): Promise<string> =>
     ipcRenderer.invoke("player:getFileUrl", filePath),
   onScanProgress: (handler: (progress: ScanProgress) => void): (() => void) => {

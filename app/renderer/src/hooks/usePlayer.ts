@@ -23,6 +23,11 @@ export function usePlayer({ desktopApi, movies, allMoviesPool, onSubtitleInstall
   const playerContainerRef = useRef<HTMLDivElement>(null);
   const playerConfigRef = useRef<HTMLDivElement>(null);
   const positionMemoryRef = useRef<Map<string, number>>(new Map());
+  const pendingRestorePositionRef = useRef<number | null>(null);
+  const lastCheckpointSaveRef = useRef<{ movieId: string | null; positionSeconds: number }>({
+    movieId: null,
+    positionSeconds: 0,
+  });
 
   // Stable refs to latest values — used inside event-listener closures
   const playerMovieIdRef = useRef<string | null>(null);
@@ -162,12 +167,61 @@ export function usePlayer({ desktopApi, movies, allMoviesPool, onSubtitleInstall
     setPlayerSubTrackUrl(url);
   }
 
+  async function persistPlaybackCheckpoint(movieId: string, positionSeconds: number): Promise<void> {
+    if (!desktopApi) return;
+
+    if (!playerSettingsRef.current.rememberPosition || positionSeconds <= 5) {
+      positionMemoryRef.current.delete(movieId);
+      pendingRestorePositionRef.current = null;
+      lastCheckpointSaveRef.current = { movieId, positionSeconds: 0 };
+      try {
+        await desktopApi.playerClearPlaybackCheckpoint(movieId);
+      } catch { /* ignore */ }
+      return;
+    }
+
+    positionMemoryRef.current.set(movieId, positionSeconds);
+    lastCheckpointSaveRef.current = { movieId, positionSeconds };
+    try {
+      await desktopApi.playerSavePlaybackCheckpoint(movieId, positionSeconds);
+    } catch { /* ignore */ }
+  }
+
+  async function handlePlaybackTimeUpdate(positionSeconds: number): Promise<void> {
+    const movieId = playerMovieIdRef.current;
+    if (!movieId || !playerSettingsRef.current.rememberPosition) {
+      return;
+    }
+
+    const roundedPosition = Math.floor(positionSeconds);
+    const lastSaved = lastCheckpointSaveRef.current;
+    if (lastSaved.movieId === movieId && roundedPosition - lastSaved.positionSeconds < 5) {
+      return;
+    }
+
+    await persistPlaybackCheckpoint(movieId, roundedPosition);
+  }
+
+  async function handlePlaybackEnded(): Promise<void> {
+    const movieId = playerMovieIdRef.current;
+    if (!movieId || !desktopApi) {
+      return;
+    }
+
+    positionMemoryRef.current.delete(movieId);
+    pendingRestorePositionRef.current = null;
+    lastCheckpointSaveRef.current = { movieId, positionSeconds: 0 };
+    try {
+      await desktopApi.playerClearPlaybackCheckpoint(movieId);
+    } catch { /* ignore */ }
+  }
+
   async function loadMovieIntoPlayer(movie: MovieRecord): Promise<void> {
     if (!desktopApi) return;
     // Save current position before switching movies
     if (playerMovieIdRef.current && playerSettingsRef.current.rememberPosition && videoRef.current) {
       const t = videoRef.current.currentTime;
-      if (t > 5) positionMemoryRef.current.set(playerMovieIdRef.current, t);
+      await persistPlaybackCheckpoint(playerMovieIdRef.current, t);
     }
     setPlayerMovieId(movie.id);
     setPlayerSubTrackUrl(null);
@@ -179,6 +233,22 @@ export function usePlayer({ desktopApi, movies, allMoviesPool, onSubtitleInstall
     setPlayerCurrentTime(0);
     setPlayerDuration(0);
     setPlayerPlaying(false);
+    lastCheckpointSaveRef.current = { movieId: movie.id, positionSeconds: 0 };
+    const inMemoryPosition = positionMemoryRef.current.get(movie.id);
+    if (playerSettingsRef.current.rememberPosition && typeof inMemoryPosition === "number" && inMemoryPosition > 5) {
+      pendingRestorePositionRef.current = inMemoryPosition;
+    } else if (playerSettingsRef.current.rememberPosition) {
+      try {
+        const checkpoint = await desktopApi.playerGetPlaybackCheckpoint(movie.id);
+        pendingRestorePositionRef.current = checkpoint && checkpoint.positionSeconds > 5
+          ? checkpoint.positionSeconds
+          : null;
+      } catch {
+        pendingRestorePositionRef.current = null;
+      }
+    } else {
+      pendingRestorePositionRef.current = null;
+    }
     const fileUrl = await desktopApi.playerGetFileUrl(movie.sourcePath);
     setPlayerFileUrl(fileUrl);
     // Auto-load first local subtitle if available
@@ -296,6 +366,7 @@ export function usePlayer({ desktopApi, movies, allMoviesPool, onSubtitleInstall
     playerConfigRef,
     playerMovieIdRef,
     positionMemoryRef,
+    pendingRestorePositionRef,
     // State
     playerMovieId, setPlayerMovieId,
     playerFileUrl, setPlayerFileUrl,
@@ -322,6 +393,8 @@ export function usePlayer({ desktopApi, movies, allMoviesPool, onSubtitleInstall
     playerIsFullscreen,
     // Functions
     loadMovieIntoPlayer,
+    handlePlaybackTimeUpdate,
+    handlePlaybackEnded,
     applySubtitle,
     handleDownloadSubtitle,
     handleSearchSubtitles,

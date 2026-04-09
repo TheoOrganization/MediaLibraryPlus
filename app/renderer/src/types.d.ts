@@ -5,6 +5,7 @@ import type {
   MovieRecord,
   OnlineSubtitleResult,
   OrganizationSettings,
+  PlaybackCheckpoint,
   PlayerSettings,
   PosterBackfillSummary,
   ScanAutomationOptions,
@@ -56,6 +57,9 @@ declare global {
       playerInstallSubtitle: (movieId: string, language: string, content: string) => Promise<string>;
       playerGetSettings: () => Promise<PlayerSettings>;
       playerSaveSettings: (settings: PlayerSettings) => Promise<PlayerSettings>;
+      playerGetPlaybackCheckpoint: (movieId: string) => Promise<PlaybackCheckpoint | null>;
+      playerSavePlaybackCheckpoint: (movieId: string, positionSeconds: number) => Promise<PlaybackCheckpoint>;
+      playerClearPlaybackCheckpoint: (movieId: string) => Promise<void>;
       playerGetFileUrl: (filePath: string) => Promise<string>;
       onScanProgress: (handler: (progress: ScanProgress) => void) => () => void;
       onGentleUnlockResult: (handler: (result: { ok: boolean; message: string }) => void) => () => void;

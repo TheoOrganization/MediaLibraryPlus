@@ -8,6 +8,7 @@ import type {
   LibraryRoots,
   MovieRecord,
   OrganizationSettings,
+  PlaybackCheckpoint,
   PlayerSettings,
   ScanHistoryEntry,
   SubtitleRecord
@@ -90,6 +91,7 @@ const DEFAULT_GENTLE_SHORTCUT = "Ctrl+Alt+D";
 const DEFAULT_THEME_MODE = "dark";
 const STARTER_PIN = "2468";
 const MAX_SCAN_HISTORY_ENTRIES = 10;
+const MAX_PLAYBACK_CHECKPOINTS = 200;
 
 export class DatabaseClient {
 
@@ -631,6 +633,45 @@ export class DatabaseClient {
     this.setSetting("player_settings", JSON.stringify(settings));
   }
 
+  getPlaybackCheckpoint(movieId: string): PlaybackCheckpoint | null {
+    const checkpoints = this.getPlaybackCheckpoints();
+    const checkpoint = checkpoints[movieId];
+    if (!checkpoint) {
+      return null;
+    }
+
+    return {
+      movieId,
+      positionSeconds: checkpoint.positionSeconds,
+      updatedAt: checkpoint.updatedAt
+    };
+  }
+
+  savePlaybackCheckpoint(movieId: string, positionSeconds: number): PlaybackCheckpoint {
+    const checkpoints = this.getPlaybackCheckpoints();
+    const entry: PlaybackCheckpoint = {
+      movieId,
+      positionSeconds: Math.max(0, positionSeconds),
+      updatedAt: new Date().toISOString()
+    };
+    checkpoints[movieId] = {
+      positionSeconds: entry.positionSeconds,
+      updatedAt: entry.updatedAt
+    };
+    this.setPlaybackCheckpoints(checkpoints);
+    return entry;
+  }
+
+  clearPlaybackCheckpoint(movieId: string): void {
+    const checkpoints = this.getPlaybackCheckpoints();
+    if (!checkpoints[movieId]) {
+      return;
+    }
+
+    delete checkpoints[movieId];
+    this.setPlaybackCheckpoints(checkpoints);
+  }
+
   getScanHistory(): ScanHistoryEntry[] {
     const raw = this.getSetting("scan_history");
     if (!raw) {
@@ -716,6 +757,45 @@ export class DatabaseClient {
     } catch {
       return [];
     }
+  }
+
+  private getPlaybackCheckpoints(): Record<string, { positionSeconds: number; updatedAt: string }> {
+    const raw = this.getSetting("player_playback_checkpoints");
+    if (!raw) {
+      return {};
+    }
+
+    try {
+      const parsed = JSON.parse(raw) as Record<string, { positionSeconds?: unknown; updatedAt?: unknown }>;
+      const normalized: Record<string, { positionSeconds: number; updatedAt: string }> = {};
+      for (const [movieId, value] of Object.entries(parsed)) {
+        if (!value || typeof value !== "object") {
+          continue;
+        }
+
+        const positionSeconds = typeof value.positionSeconds === "number" ? value.positionSeconds : NaN;
+        const updatedAt = typeof value.updatedAt === "string" ? value.updatedAt : "";
+        if (!Number.isFinite(positionSeconds) || !updatedAt) {
+          continue;
+        }
+
+        normalized[movieId] = {
+          positionSeconds: Math.max(0, positionSeconds),
+          updatedAt
+        };
+      }
+
+      return normalized;
+    } catch {
+      return {};
+    }
+  }
+
+  private setPlaybackCheckpoints(checkpoints: Record<string, { positionSeconds: number; updatedAt: string }>): void {
+    const trimmedEntries = Object.entries(checkpoints)
+      .sort((left, right) => right[1].updatedAt.localeCompare(left[1].updatedAt))
+      .slice(0, MAX_PLAYBACK_CHECKPOINTS);
+    this.setSetting("player_playback_checkpoints", JSON.stringify(Object.fromEntries(trimmedEntries)));
   }
 
   private migrate(): void {

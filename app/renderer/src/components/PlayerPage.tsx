@@ -68,10 +68,11 @@ interface PlayerPageProps {
   handleDownloadSubtitle: (sub: OnlineSubtitleResult) => Promise<void>;
   convertMovieToMp4: (movie: MovieRecord) => Promise<boolean>;
 
-  // desktop api (for subtitle local load + save settings)
+  // desktop api
   playerSaveSettings: (settings: PlayerSettings) => Promise<void>;
   playerDownloadSubtitleFile: (url: string) => Promise<string | null>;
   playerOpenFile: (filePath: string) => Promise<void>;
+  playerShowInFolder: (filePath: string) => Promise<void>;
 }
 
 export function PlayerPage({

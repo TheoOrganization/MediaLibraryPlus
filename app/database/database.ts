@@ -451,7 +451,8 @@ export class DatabaseClient {
     subtitleFontSize: 20,
     subtitleColor: "#ffffff",
     autoPlayNext: false,
-    rememberPosition: true
+    rememberPosition: true,
+    seekDuration: 10
   };
 
   getPlayerSettings(): PlayerSettings {
@@ -465,7 +466,8 @@ export class DatabaseClient {
         subtitleFontSize: typeof parsed.subtitleFontSize === "number" ? parsed.subtitleFontSize : d.subtitleFontSize,
         subtitleColor: typeof parsed.subtitleColor === "string" ? parsed.subtitleColor : d.subtitleColor,
         autoPlayNext: typeof parsed.autoPlayNext === "boolean" ? parsed.autoPlayNext : d.autoPlayNext,
-        rememberPosition: typeof parsed.rememberPosition === "boolean" ? parsed.rememberPosition : d.rememberPosition
+        rememberPosition: typeof parsed.rememberPosition === "boolean" ? parsed.rememberPosition : d.rememberPosition,
+        seekDuration: typeof parsed.seekDuration === "number" ? parsed.seekDuration : d.seekDuration
       };
     } catch {
       return { ...DatabaseClient.DEFAULT_PLAYER_SETTINGS };

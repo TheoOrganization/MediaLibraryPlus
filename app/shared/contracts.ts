@@ -30,6 +30,7 @@ export interface PlayerSettings {
   subtitleColor: string;
   autoPlayNext: boolean;
   rememberPosition: boolean;
+  seekDuration: number;
 }
 
 export interface MovieRecord {

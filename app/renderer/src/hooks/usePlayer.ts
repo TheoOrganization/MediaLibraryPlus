@@ -31,6 +31,7 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
     subtitleColor: "#ffffff",
     autoPlayNext: false,
     rememberPosition: true,
+    seekDuration: 10,
   });
   const moviesRef = useRef<MovieRecord[]>(movies);
   moviesRef.current = movies;
@@ -62,6 +63,7 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
     subtitleColor: "#ffffff",
     autoPlayNext: false,
     rememberPosition: true,
+    seekDuration: 10,
   });
   const [playerShowMovieList, setPlayerShowMovieList] = useState(false);
   const [playerHoveredMovieId, setPlayerHoveredMovieId] = useState<string | null>(null);

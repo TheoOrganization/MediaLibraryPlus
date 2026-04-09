@@ -494,6 +494,7 @@ export function App() {
             playerSaveSettings={async (s) => { await desktopApi?.playerSaveSettings(s); }}
             playerDownloadSubtitleFile={async (url) => desktopApi?.playerDownloadSubtitle(url) ?? null}
             playerOpenFile={async (filePath) => { await desktopApi?.openFile(filePath); }}
+            playerShowInFolder={async (filePath) => { await desktopApi?.showInFolder(filePath); }}
           />
         )}
 

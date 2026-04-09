@@ -1,6 +1,7 @@
 import type React from "react";
 import type { MovieRecord, OnlineSubtitleResult, PlayerSettings } from "../../../shared/contracts";
 import { formatTime } from "../utils";
+import { extractStrictJavVideoIdCandidates, extractVideoIdCandidates } from "../../../shared/videoId";
 
 interface PlayerPageProps {
   // movie data
@@ -120,6 +121,16 @@ export function PlayerPage({
 }: PlayerPageProps) {
   const playerMovie = movies.find((m) => m.id === playerMovieId) ?? null;
   const allPlayerMovies = allMoviesPool.length > 0 ? allMoviesPool : movies;
+  const currentVideoSearchId = (() => {
+    if (!playerMovie) return "";
+    const stem = (playerMovie.sourcePath ?? "").split(/[\\/]/).pop() ?? "";
+    const basename = stem.replace(/\.[^/.]+$/, "");
+    return (
+      extractStrictJavVideoIdCandidates(basename)[0] ??
+      extractVideoIdCandidates(basename)[0] ??
+      ""
+    );
+  })();
 
   return (
     <section className="page player-page" ref={playerContainerRef}>
@@ -437,25 +448,25 @@ export function PlayerPage({
               <button
                 className="player-sub-search-btn"
                 type="button"
-                disabled={playerSubSearching || !playerMovie?.videoId}
+                disabled={playerSubSearching || !currentVideoSearchId}
                 onClick={() => {
-                  if (playerMovie?.videoId) void handleSearchSubtitles(playerMovie.videoId);
+                  if (currentVideoSearchId) void handleSearchSubtitles(currentVideoSearchId);
                 }}
               >
                 {playerSubSearching ? "Searching…" : "🔍 Search"}
               </button>
             </div>
 
-            {!playerMovie?.videoId && (
-              <p className="player-sub-hint">No DVD ID detected for this movie.</p>
+            {!currentVideoSearchId && (
+              <p className="player-sub-hint">No DVD ID detected in the current video file name.</p>
             )}
             {playerSubSearching && (
               <p className="player-sub-hint">Searching SubtitleCat…</p>
             )}
-            {!playerSubSearching && playerSubtitles.length === 0 && playerMovie?.videoId && (
+            {!playerSubSearching && playerSubtitles.length === 0 && currentVideoSearchId && (
               <p className="player-sub-hint">
                 {playerSubHasSearched
-                  ? `No results for "${playerMovie.videoId}".`
+                  ? `No results for "${currentVideoSearchId}".`
                   : "Press Search to find subtitles."}
               </p>
             )}

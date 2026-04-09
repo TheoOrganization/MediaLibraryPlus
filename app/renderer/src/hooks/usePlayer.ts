@@ -195,17 +195,40 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
       const filtered =
         playerSubTargetLang === "all"
           ? all
-          : all.filter(
-              (s) =>
-                s.languageCode === playerSubTargetLang ||
-                s.languageCode.startsWith(playerSubTargetLang + "-") ||
-                s.language.toLowerCase() === playerSubTargetLang ||
-                s.language.toLowerCase().startsWith(playerSubTargetLang + " ")
-            );
-      setPlayerSubtitles(filtered);
+          : all.filter((s) => matchesTargetLanguage(s, playerSubTargetLang));
+      setPlayerSubtitles(filtered.sort((left, right) => right.downloads - left.downloads || left.title.localeCompare(right.title)));
     } catch { /* ignore */ }
     setPlayerSubHasSearched(true);
     setPlayerSubSearching(false);
+  }
+
+  function matchesTargetLanguage(subtitle: OnlineSubtitleResult, targetLang: string): boolean {
+    const code = subtitle.languageCode.toLowerCase();
+    const language = subtitle.language.toLowerCase();
+    const target = targetLang.toLowerCase();
+
+    if (target === "all") {
+      return true;
+    }
+
+    if (target === "zh-hans") {
+      return code === "zh-hans" || code === "zh" || code === "zh-cn" || code === "zh-sg" || language.includes("simplified");
+    }
+
+    if (target === "zh-hant") {
+      return code === "zh-hant" || code === "zh-tw" || code === "zh-hk" || code === "zh-mo" || language.includes("traditional");
+    }
+
+    if (target === "zh") {
+      return code.startsWith("zh") || language.includes("chinese");
+    }
+
+    return (
+      code === target ||
+      code.startsWith(`${target}-`) ||
+      language === target ||
+      language.startsWith(`${target} `)
+    );
   }
 
   /** Navigate to next/previous movie in the playlist */

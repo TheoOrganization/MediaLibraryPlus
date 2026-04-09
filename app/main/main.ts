@@ -211,41 +211,81 @@ async function fetchSubtitleCatResults(query: string): Promise<OnlineSubtitleRes
     const html = await response.text();
     const results: OnlineSubtitleResult[] = [];
 
-    // Match subtitle rows — subtitlecat uses table rows with links
     const rowRegex = /<tr[^>]*>[\s\S]*?<\/tr>/gi;
     const rows = html.match(rowRegex) ?? [];
 
     for (const row of rows) {
-      // Extract download link: /sub/XXXXXX/ or similar
-      const linkMatch = row.match(/href="(\/[^"]*(?:download|sub)[^"]*\.srt[^"]*)"/i)
-        ?? row.match(/href="(\/index\.php\?id=\d+[^"]*)"/i)
-        ?? row.match(/href="(\/[^"]*sub[^"]*\d+[^"]*)"/i);
-      if (!linkMatch) continue;
+      const pageLinkMatch = row.match(/href="(subs\/[^"]+\.html)"/i);
+      if (!pageLinkMatch) continue;
 
-      const rawUrl = linkMatch[1];
-      const downloadUrl = rawUrl.startsWith("http") ? rawUrl : `https://www.subtitlecat.com${rawUrl}`;
+      const detailUrl = `https://www.subtitlecat.com/${pageLinkMatch[1]}`;
+      const downloadsMatch = row.match(/(\d+)\s+downloads?/i);
+      const rowDownloads = downloadsMatch ? Number(downloadsMatch[1]) : 0;
+      const rowTitleMatch = row.match(/<a[^>]+href="subs\/[^"]+\.html"[^>]*>([^<]+)<\/a>/i);
+      const rowTitle = rowTitleMatch?.[1]?.trim() ?? query;
 
-      // Extract language from flag img alt or lang cell
-      const langMatch = row.match(/alt="([^"]{2,30})"\s+(?:class|title)="[^"]*flag/i)
-        ?? row.match(/<td[^>]*>([A-Za-z ]{3,30})<\/td>/i);
-      const language = langMatch?.[1]?.trim() ?? "Unknown";
-      const langCode = language.toLowerCase().slice(0, 2);
+      try {
+        const detailResponse = await fetch(detailUrl, {
+          headers: {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.5"
+          }
+        });
+        if (!detailResponse.ok) continue;
+        const detailHtml = await detailResponse.text();
 
-      // Extract title
-      const titleMatch = row.match(/<a[^>]+href="[^"]*"[^>]*>([^<]{3,})<\/a>/i);
-      const title = titleMatch?.[1]?.trim() ?? query;
+        const detailMatches = Array.from(
+          detailHtml.matchAll(
+            /<a[^>]+id="download_([a-z]{2}(?:-[A-Z]{2})?)"[^>]+href="([^"]+\.srt[^"]*)"[^>]*>(?:Download)?<\/a>/gi
+          )
+        );
 
-      const id = `${langCode}-${results.length}`;
-      // Avoid duplicates
-      if (!results.some((r) => r.downloadUrl === downloadUrl)) {
-        results.push({ id, title, language, languageCode: langCode, downloadUrl, downloads: 0 });
+        for (const match of detailMatches) {
+          const langCode = match[1].toLowerCase();
+          const downloadUrl = match[2].startsWith("http")
+            ? match[2]
+            : `https://www.subtitlecat.com${match[2]}`;
+          const language = languageLabelFromCode(langCode);
+          const id = `${langCode}-${results.length}`;
+          if (!results.some((r) => r.downloadUrl === downloadUrl)) {
+            results.push({
+              id,
+              title: rowTitle,
+              language,
+              languageCode: langCode,
+              downloadUrl,
+              downloads: rowDownloads
+            });
+          }
+        }
+      } catch {
+        // ignore failed detail page fetches
       }
     }
 
-    return results.slice(0, 30);
+    return results.sort((a, b) => b.downloads - a.downloads || a.title.localeCompare(b.title)).slice(0, 30);
   } catch {
     return [];
   }
+}
+
+function languageLabelFromCode(code: string): string {
+  const normalized = code.toLowerCase();
+  if (normalized === "zh-hans") return "Chinese Simplified";
+  if (normalized === "zh-hant" || normalized === "zh-tw") return "Chinese Traditional";
+  if (normalized === "zh") return "Chinese";
+  if (normalized === "en") return "English";
+  if (normalized === "ja") return "Japanese";
+  if (normalized === "ko") return "Korean";
+  if (normalized === "es") return "Spanish";
+  if (normalized === "fr") return "French";
+  if (normalized === "de") return "German";
+  if (normalized === "pt") return "Portuguese";
+  if (normalized === "ar") return "Arabic";
+  if (normalized === "ru") return "Russian";
+  if (normalized === "it") return "Italian";
+  return code.length > 0 ? code.toUpperCase() : "Unknown";
 }
 
 function registerHandlers(): void {

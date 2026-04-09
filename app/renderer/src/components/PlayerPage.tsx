@@ -521,6 +521,7 @@ export function PlayerPage({
               const t = Number(e.target.value);
               if (videoRef.current) videoRef.current.currentTime = t;
               setPlayerCurrentTime(t);
+              void handlePlaybackTimeUpdate(t);
             }}
             style={{ "--pct": `${(playerCurrentTime / (playerDuration || 1)) * 100}%` } as React.CSSProperties}
           />
@@ -534,6 +535,7 @@ export function PlayerPage({
                 if (!videoRef.current) return;
                 videoRef.current.currentTime = Math.max(0, videoRef.current.currentTime - 10);
                 setPlayerCurrentTime(videoRef.current.currentTime);
+                void handlePlaybackTimeUpdate(videoRef.current.currentTime);
               }}>⏪</button>
               <button className="player-btn player-btn-main" type="button" title="Play / Pause (Space)" onClick={() => {
                 if (!videoRef.current) return;
@@ -546,6 +548,7 @@ export function PlayerPage({
                 if (!videoRef.current) return;
                 videoRef.current.currentTime = Math.min(videoRef.current.duration || 0, videoRef.current.currentTime + 10);
                 setPlayerCurrentTime(videoRef.current.currentTime);
+                void handlePlaybackTimeUpdate(videoRef.current.currentTime);
               }}>⏩</button>
               <button className="player-btn" title="Next (N)" type="button" onClick={() => {
                 const idx = allPlayerMovies.findIndex((m) => m.id === playerMovieId);

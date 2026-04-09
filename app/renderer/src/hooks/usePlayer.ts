@@ -195,7 +195,7 @@ export function usePlayer({ desktopApi, movies, allMoviesPool, onSubtitleInstall
 
     const roundedPosition = Math.floor(positionSeconds);
     const lastSaved = lastCheckpointSaveRef.current;
-    if (lastSaved.movieId === movieId && roundedPosition - lastSaved.positionSeconds < 5) {
+    if (lastSaved.movieId === movieId && Math.abs(roundedPosition - lastSaved.positionSeconds) < 5) {
       return;
     }
 

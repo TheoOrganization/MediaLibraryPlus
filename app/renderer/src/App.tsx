@@ -288,23 +288,12 @@ export function App() {
 
   // ── Keyboard shortcuts ───────────────────────────────────────────────────
   useKeyboardShortcuts({
-    desktopApi,
-    appState,
-    isScanning,
-    activePageRef,
-    videoRef,
-    playerContainerRef,
-    setActivePage,
-    setContextMenu,
-    setShowScanOptionsPrompt,
-    setShowPinPrompt,
     onToggleGentle: async () => {
       if (!desktopApi) return;
       const nextState = await desktopApi.toggleGentle();
       setAppState(nextState);
       settings.initFromAppState(nextState);
       await refreshMovies(deferredSearch);
-      // If gentle mode was just disabled and the actress filter was on "gentle", reset to "all"
       if (!nextState.gentleUnlocked && actressModeFilter === "gentle") {
         setActressModeFilter("all");
       }
@@ -314,16 +303,6 @@ export function App() {
           : "Gentle mode disabled."
       );
     },
-    setPlayerShowSubPanel,
-    setPlayerShowMovieList,
-    setPlayerPlaying,
-    setPlayerMuted,
-    setPlayerVolume,
-    setPlayerRate,
-    setPlayerCurrentTime,
-    navigatePlaylist,
-    handleScanSaved: () => void handleScanSaved(),
-    openScanOptions,
   });
 
   // ── Listen for globalShortcut gentle toggle from main process ───────────

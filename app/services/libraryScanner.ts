@@ -158,7 +158,9 @@ export async function scanLibraries(
       });
 
       try {
-        const videoFiles = await walkForVideos(root, scanOptions.scanAllSubfolders);
+        const videoFiles = await walkForVideos(root, scanOptions.scanAllSubfolders, (warning) => {
+          errors.push(`${libraryMode}:${warning}`);
+        });
         for (const videoFile of videoFiles) {
           const parsed = parseMetadata(
             path.basename(videoFile, path.extname(videoFile))
@@ -419,17 +421,27 @@ export async function scanLibraries(
   };
 }
 
-async function walkForVideos(root: string, recursive: boolean): Promise<string[]> {
-  const entries = await fs.readdir(root, {
-    withFileTypes: true
-  });
+async function walkForVideos(
+  root: string,
+  recursive: boolean,
+  onWarning?: (warning: string) => void
+): Promise<string[]> {
+  let entries;
+  try {
+    entries = await fs.readdir(root, {
+      withFileTypes: true
+    });
+  } catch (error) {
+    onWarning?.(`${root} - ${formatError(error)}`);
+    return [];
+  }
   const videoFiles: string[] = [];
 
   for (const entry of entries) {
     const resolved = path.join(root, entry.name);
     if (entry.isDirectory()) {
       if (recursive) {
-        videoFiles.push(...(await walkForVideos(resolved, true)));
+        videoFiles.push(...(await walkForVideos(resolved, true, onWarning)));
       }
       continue;
     }

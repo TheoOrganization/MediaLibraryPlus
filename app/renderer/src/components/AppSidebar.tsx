@@ -1,4 +1,5 @@
-import React from "react";
+import React, { memo, useMemo } from "react";
+import styles from './AppSidebar.module.css';
 import type { AppPage, MovieRecord } from "../../../shared/contracts";
 
 interface PageEntry {
@@ -15,11 +16,10 @@ interface AppSidebarProps {
   activePage: AppPage;
   onNavigate: (page: AppPage) => void;
   movies: MovieRecord[];
-  onShowPinPrompt: () => void;
   statusMessage: string;
 }
 
-export function AppSidebar({
+export const AppSidebar = memo(function AppSidebar({
   collapsed,
   onToggleCollapse,
   width,
@@ -28,14 +28,23 @@ export function AppSidebar({
   activePage,
   onNavigate,
   movies,
-  onShowPinPrompt,
   statusMessage,
 }: AppSidebarProps) {
+  const { normalCount, gentleCount } = useMemo(() => {
+    let normal = 0;
+    let gentle = 0;
+    for (const movie of movies) {
+      if (movie.libraryMode === "normal") normal += 1;
+      else if (movie.libraryMode === "gentle") gentle += 1;
+    }
+    return { normalCount: normal, gentleCount: gentle };
+  }, [movies]);
   return (
     <>
       <aside
-        className={collapsed ? "sidebar collapsed" : "sidebar"}
-        style={collapsed ? undefined : { width }}
+        className={`${collapsed ? "sidebar collapsed" : "sidebar"} ${styles.dynamicWidth}`}
+        style={{ '--sidebarWidth': `${width}px` } as React.CSSProperties}
+
       >
         <button
           aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
@@ -75,34 +84,27 @@ export function AppSidebar({
           </nav>
 
           <div className="sidebar-footer">
-            <button
-              className="ghost-button"
-              onClick={onShowPinPrompt}
-              type="button"
-            >
-              Gentle vault
-            </button>
-            <div className="hotkey-legend">
-              <div className="hotkey-row"><kbd>F5</kbd><span>Scan saved folders</span></div>
-              <div className="hotkey-row"><kbd>Ctrl+⇧+N</kbd><span>Scan new Normal</span></div>
-              <div className="hotkey-row"><kbd>Ctrl+⇧+G</kbd><span>Scan new Gentle</span></div>
-              <div className="hotkey-row"><kbd>1–6</kbd><span>Switch page</span></div>
-              <div className="hotkey-row"><kbd>Esc</kbd><span>Close panel</span></div>
-              <div className="hotkey-row hotkey-section"><span>Player (VLC keys)</span></div>
-              <div className="hotkey-row"><kbd>Space</kbd><span>Play / Pause</span></div>
-              <div className="hotkey-row"><kbd>S</kbd><span>Stop</span></div>
-              <div className="hotkey-row"><kbd>← →</kbd><span>Seek ±10s</span></div>
-              <div className="hotkey-row"><kbd>⇧ ← →</kbd><span>Seek ±3s</span></div>
-              <div className="hotkey-row"><kbd>Ctrl ← →</kbd><span>Seek ±60s</span></div>
-              <div className="hotkey-row"><kbd>↑ ↓</kbd><span>Volume ±5%</span></div>
-              <div className="hotkey-row"><kbd>M</kbd><span>Mute</span></div>
-              <div className="hotkey-row"><kbd>[ ]</kbd><span>Speed ±0.25×</span></div>
-              <div className="hotkey-row"><kbd>=</kbd><span>Normal speed</span></div>
-              <div className="hotkey-row"><kbd>F / F11</kbd><span>Fullscreen</span></div>
-              <div className="hotkey-row"><kbd>E</kbd><span>Next frame</span></div>
-              <div className="hotkey-row"><kbd>N / P</kbd><span>Next / Prev movie</span></div>
-            </div>
             <p className="status-note">{statusMessage}</p>
+            <div className="sidebar-showcase">
+              <div className="sidebar-showcase-header">
+                <span>Library snapshot</span>
+                <span>{movies.length} titles</span>
+              </div>
+              <div className="sidebar-summary-grid">
+                <div className="sidebar-summary-card">
+                  <strong>{movies.length}</strong>
+                  <span>Visible titles</span>
+                </div>
+                <div className="sidebar-summary-card">
+                  <strong>{normalCount}</strong>
+                  <span>Normal mode</span>
+                </div>
+                <div className="sidebar-summary-card">
+                  <strong>{gentleCount}</strong>
+                  <span>Gentle mode</span>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </aside>
@@ -114,4 +116,4 @@ export function AppSidebar({
       />
     </>
   );
-}
+});

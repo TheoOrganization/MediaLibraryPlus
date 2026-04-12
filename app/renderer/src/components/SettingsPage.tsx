@@ -1,4 +1,4 @@
-import type React from "react";
+import React, { useEffect, useState } from "react";
 import type {
   AppShellState,
   MetadataSettings,
@@ -29,6 +29,9 @@ interface SettingsPageProps {
   // organization settings
   organizationDraft: OrganizationSettings;
   setOrganizationDraft: React.Dispatch<React.SetStateAction<OrganizationSettings>>;
+  themeModeDraft: "dark" | "light";
+  setThemeModeDraft: React.Dispatch<React.SetStateAction<"dark" | "light">>;
+  onSaveThemeMode: () => Promise<void>;
   organizationPreview: OrganizationPreview;
   onSaveOrganizationSettings: () => Promise<void>;
   applyOrganizationPreset: (preset: OrganizationSettings) => void;
@@ -60,6 +63,9 @@ export function SettingsPage({
   onBackfillPosters,
   organizationDraft,
   setOrganizationDraft,
+  themeModeDraft,
+  setThemeModeDraft,
+  onSaveThemeMode,
   organizationPreview,
   onSaveOrganizationSettings,
   applyOrganizationPreset,
@@ -74,10 +80,27 @@ export function SettingsPage({
   onAddSubtitleDir,
   onRemoveSubtitleDir,
   onRunSubtitleScan,
-  onPickLibraryFolder,
+  onPickLibraryFolder
 }: SettingsPageProps) {
+  const [gentleShortcutDraft, setGentleShortcutDraft] = useState("");
+  const [gentleSaveStatus, setGentleSaveStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    // Load current shortcut on mount
+    void window.desktopApi.getGentleShortcut().then(setGentleShortcutDraft);
+  }, []);
+
+  const handleSaveGentleShortcut = async () => {
+    setGentleSaveStatus(null);
+    try {
+      await window.desktopApi.setGentleShortcut(gentleShortcutDraft.trim());
+      setGentleSaveStatus("Saved!");
+    } catch (e) {
+      setGentleSaveStatus("Failed to save");
+    }
+  };
   return (
-    <section className="page">
+    <section className="page settings-page">
       <div className="settings-grid">
 
         {/* ── Web posters ── */}
@@ -86,14 +109,25 @@ export function SettingsPage({
           <h3>Online metadata</h3>
           <p className="subtle">
             The app now generates local poster frames from your video files first,
-            then tries online poster lookup by detected video ID. Add a TMDB v4
-            read access token only if you also want title-based fallback for files
-            that do not have a usable video ID. Existing titles can be backfilled by
+            then follows the metadata source profile below. Add a TMDB v4 read
+            access token only if you want title-based fallback for files that do
+            not have a usable video ID. Existing titles can be backfilled by
             running Scan saved folders.
+          </p>
+          <p className="subtle">
+            Get your token from{" "}
+            <a
+              href="https://developer.themoviedb.org/docs/getting-started"
+              rel="noreferrer"
+              target="_blank"
+            >
+              TMDB Getting Started
+            </a>
+            , then paste the v4 read access token below.
           </p>
           <div className="settings-form">
             <label className="form-field">
-              <span>TMDB read access token</span>
+              <span>TMDB v4 read access token</span>
               <input
                 className="search-input"
                 onChange={(event) =>
@@ -102,7 +136,7 @@ export function SettingsPage({
                     tmdbReadAccessToken: event.target.value,
                   }))
                 }
-                placeholder="Paste TMDB token"
+                placeholder="Paste TMDB v4 read access token"
                 type="password"
                 value={metadataDraft.tmdbReadAccessToken}
               />
@@ -137,6 +171,28 @@ export function SettingsPage({
                 value={metadataDraft.region}
               />
             </label>
+            <label className="form-field">
+              <span>Metadata source profile</span>
+              <select
+                className="search-input"
+                onChange={(event) =>
+                  setMetadataDraft((current) => ({
+                    ...current,
+                    sourceProfile: event.target.value as
+                      | "auto"
+                      | "adult-first"
+                      | "mainstream-first"
+                      | "local-only",
+                  }))
+                }
+                value={metadataDraft.sourceProfile}
+              >
+                <option value="auto">Auto</option>
+                <option value="adult-first">Adult-first</option>
+                <option value="mainstream-first">Mainstream-first</option>
+                <option value="local-only">Local-only</option>
+              </select>
+            </label>
             <label className="toggle-field">
               <input
                 checked={metadataDraft.autoFetchWebPosters}
@@ -150,6 +206,25 @@ export function SettingsPage({
               />
               <span>Auto-fetch web posters after each file import</span>
             </label>
+            <label className="toggle-field">
+              <input
+                checked={metadataDraft.tmdbNonCommercialUse}
+                onChange={(event) =>
+                  setMetadataDraft((current) => ({
+                    ...current,
+                    tmdbNonCommercialUse: event.target.checked,
+                  }))
+                }
+                type="checkbox"
+              />
+                <span>I will use TMDB only under its free non-commercial terms and provide attribution</span>
+              </label>
+            <p className="subtle">
+              Auto keeps JAV-style ID lookups first when the app can detect one,
+              then falls back to title-based search. Mainstream-first prefers
+              title search first, while local-only skips all online metadata.
+              TMDB fallback is disabled until the non-commercial checkbox is enabled.
+            </p>
             <div className="inline-actions">
               <button
                 className="primary-button"
@@ -163,7 +238,7 @@ export function SettingsPage({
                 onClick={() => void onBackfillPosters()}
                 type="button"
               >
-                Backfill missing posters
+                Refresh missing posters
               </button>
             </div>
           </div>
@@ -412,6 +487,59 @@ export function SettingsPage({
           </div>
         </div>
 
+
+        {/* ── Gentle mode security ── */}
+        <div className="panel">
+          <p className="eyebrow">Gentle mode security</p>
+          <h3>Unlock shortcut</h3>
+          <div className="settings-form">
+            <label>
+              Unlock shortcut key
+              <input
+                type="text"
+                placeholder="Ctrl+Alt+D"
+                value={gentleShortcutDraft}
+                onChange={e => setGentleShortcutDraft(e.target.value)}
+              />
+            </label>
+            <div className="inline-actions">
+              <button
+                className="primary-button"
+                type="button"
+                onClick={handleSaveGentleShortcut}
+              >
+                Save unlock shortcut
+              </button>
+              {gentleSaveStatus && <span style={{ marginLeft: 12 }}>{gentleSaveStatus}</span>}
+            </div>
+          </div>
+        </div>
+
+        {/* ── Appearance ── */}
+        <div className="panel">
+          <p className="eyebrow">Appearance</p>
+          <h3>Theme</h3>
+          <div className="settings-form">
+            <label className="toggle-field">
+              <input
+                checked={themeModeDraft === "light"}
+                onChange={(event) => setThemeModeDraft(event.target.checked ? "light" : "dark")}
+                type="checkbox"
+              />
+              <span>Use light theme</span>
+            </label>
+            <div className="inline-actions">
+              <button
+                className="primary-button"
+                onClick={() => void onSaveThemeMode()}
+                type="button"
+              >
+                Save theme
+              </button>
+            </div>
+          </div>
+        </div>
+
         {/* ── Built-in player ── */}
         <div className="panel">
           <p className="eyebrow">Built-in player</p>
@@ -458,6 +586,38 @@ export function SettingsPage({
               />
               Remember playback position
             </label>
+            <label>
+              Video filter preset
+              <select
+                value={playerSettings.videoFilterPreset}
+                onChange={(e) =>
+                  setPlayerSettings((s) => ({
+                    ...s,
+                    videoFilterPreset: e.target.value as PlayerSettings["videoFilterPreset"],
+                  }))
+                }
+              >
+                <option value="none">None</option>
+                <option value="vivid">Vivid</option>
+                <option value="warm">Warm</option>
+                <option value="cool">Cool</option>
+                <option value="mono">Mono</option>
+                <option value="sepia">Sepia</option>
+              </select>
+            </label>
+            <label>
+              Filter strength ({playerSettings.videoFilterStrength}%)
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={playerSettings.videoFilterStrength}
+                onChange={(e) =>
+                  setPlayerSettings((s) => ({ ...s, videoFilterStrength: Number(e.target.value) }))
+                }
+              />
+            </label>
             <div className="inline-actions">
               <button
                 className="primary-button"
@@ -481,7 +641,7 @@ export function SettingsPage({
             <li>Platform: {appState.platform}</li>
             <li>Version: {appState.version}</li>
             <li>Gentle unlocked: {appState.gentleUnlocked ? "Yes" : "No"}</li>
-            <li>Starter PIN: {appState.starterPinHint}</li>
+            <li>Default unlock shortcut: Ctrl+Alt+D</li>
           </ul>
         </div>
 
@@ -508,9 +668,9 @@ export function SettingsPage({
 
         {/* ── Subtitle Directories ── */}
         <div className="panel">
-          <p className="eyebrow">Subtitle Directories</p>
+          <p className="eyebrow">Subtitle folders</p>
           <p className="subtle" style={{ marginBottom: "0.75rem" }}>
-            Add folders that contain .srt / .ass / .vtt files. "Subtitle Scan" will match them
+            Add folders that contain .srt / .ass / .vtt files. "Scan subtitles" will match them
             to movies in your library by video ID and import them automatically.
           </p>
           <ul className="plain-list" style={{ marginBottom: "0.75rem" }}>
@@ -543,7 +703,7 @@ export function SettingsPage({
               disabled={subtitleScanRunning || appState.subtitleDirs.length === 0}
               onClick={() => void onRunSubtitleScan()}
             >
-              {subtitleScanRunning ? "Scanning…" : "🔍 Subtitle Scan"}
+              {subtitleScanRunning ? "Scanning…" : "Scan subtitles"}
             </button>
           </div>
           {subtitleScanResult && (

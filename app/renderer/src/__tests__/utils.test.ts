@@ -4,6 +4,9 @@ import {
   buildPosterBackfillMessage,
   buildPosterRefreshMessage,
   buildScanStatusMessage,
+  deriveRegionLabel,
+  deriveStudioName,
+  deriveTagLabel,
   formatTime,
   getProgressPercent,
   getPosterFallbackBackground,
@@ -213,6 +216,64 @@ describe("buildPosterRefreshMessage", () => {
   it("reports updated/skipped counts", () => {
     const msg = buildPosterRefreshMessage(mockPosterSummary({ requested: 4, updated: 4, skipped: 0 }));
     expect(msg).toContain("4 poster");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// deriveStudioName / deriveTagLabel
+// ---------------------------------------------------------------------------
+describe("library label helpers", () => {
+  it("derives studio from video ID first", () => {
+    expect(deriveStudioName({ videoId: "FSDSS-799", keywords: [] })).toBe("FSDSS");
+  });
+
+  it("falls back to keywords for studio", () => {
+    expect(deriveStudioName({ videoId: null, keywords: ["Madou"] })).toBe("Madou");
+  });
+
+  it("returns Unknown Studio when no label exists", () => {
+    expect(deriveStudioName({ videoId: null, keywords: [] })).toBe("Unknown Studio");
+  });
+
+  it("derives tag from the first keyword", () => {
+    expect(deriveTagLabel({ keywords: ["TagA"], libraryMode: "normal" })).toBe("TagA");
+  });
+
+  it("falls back to library mode for tag", () => {
+    expect(deriveTagLabel({ keywords: [], libraryMode: "gentle" })).toBe("gentle");
+  });
+
+  it("derives Japan for gentle/JAV-style titles", () => {
+    expect(
+      deriveRegionLabel({
+        title: "FSDSS-799 Sample",
+        keywords: ["FSDSS", "sample"],
+        videoId: "FSDSS-799",
+        libraryMode: "gentle",
+      })
+    ).toBe("Japan");
+  });
+
+  it("derives America when title hints at English or USA", () => {
+    expect(
+      deriveRegionLabel({
+        title: "USA Feature",
+        keywords: ["english"],
+        videoId: null,
+        libraryMode: "normal",
+      })
+    ).toBe("America");
+  });
+
+  it("falls back to Unknown when nothing matches", () => {
+    expect(
+      deriveRegionLabel({
+        title: "Sample",
+        keywords: ["sample"],
+        videoId: null,
+        libraryMode: "normal",
+      })
+    ).toBe("Unknown");
   });
 });
 

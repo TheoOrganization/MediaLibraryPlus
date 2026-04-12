@@ -75,6 +75,16 @@ export function buildLibraryTargetDirectory(
     params.resolveLongPath ? 40 : 80
   );
 
+  // If we have actress data, prefer `Actress/Title` organization by
+  // prefixing the rendered path with the first actress name. This keeps
+  // organization intuitive: libraryRoot/Actress/MovieFolder
+  const firstActress = params.actresses && params.actresses.length > 0 ? params.actresses[0] : null;
+  if (firstActress) {
+    const sanitized = firstActress.replace(/[\\/:*?"<>|]/g, "-").trim();
+    const actressSegment = sanitized || "Unknown Actress";
+    return path.join(root, actressSegment, ...segments);
+  }
+
   return path.join(root, ...segments);
 }
 

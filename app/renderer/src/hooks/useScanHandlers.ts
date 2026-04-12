@@ -1,4 +1,4 @@
-import type { Dispatch, SetStateAction } from "react";
+import { useState, type Dispatch, type SetStateAction } from "react";
 import type {
   AppShellState,
   DuplicateGroup,
@@ -43,6 +43,8 @@ export function useScanHandlers({
   setShowScanOptionsPrompt,
   setPendingScanMode,
 }: UseScanHandlersProps) {
+  const [scanSourceMode, setScanSourceMode] = useState<"saved" | "folder">("folder");
+
   async function autoResolveDuplicateGroups(
     groups: DuplicateGroup[],
     gentleUnlocked: boolean
@@ -108,6 +110,9 @@ export function useScanHandlers({
       return;
     }
     setPendingScanMode(mode);
+    const hasSavedRoots =
+      (appState?.roots.normal.length ?? 0) + (appState?.roots.gentle.length ?? 0) > 0;
+    setScanSourceMode(hasSavedRoots ? "saved" : "folder");
     setScanOptionsDraft((current) => ({
       ...current,
       addToNormalModeLibrary: mode === "normal",
@@ -126,11 +131,13 @@ export function useScanHandlers({
       return;
     }
     setShowScanOptionsPrompt(false);
-    setStatusMessage("Choose the folder that contains your videos or media...");
     setLastScanSummary(null);
 
     try {
-      const summary = await desktopApi.pickScanFolder(scanOptionsDraft);
+      const summary =
+        scanSourceMode === "saved"
+          ? await desktopApi.scanLibraries(scanOptionsDraft)
+          : await desktopApi.pickScanFolder(scanOptionsDraft);
       setLastScanSummary(summary);
       let autoResolveBlocked = 0;
       if (summary.duplicateGroups.length > 0) {
@@ -159,5 +166,11 @@ export function useScanHandlers({
     }
   }
 
-  return { handleScanSaved, openScanOptions, handleConfirmScanOptions };
+  return {
+    handleScanSaved,
+    openScanOptions,
+    handleConfirmScanOptions,
+    scanSourceMode,
+    setScanSourceMode,
+  };
 }

@@ -23,6 +23,8 @@
     "app/renderer/src/**/*.ts",
     "app/renderer/src/**/*.tsx",
     "app/shared/**/*.ts"
+  ],
+  "exclude": [
+    "app/renderer/src/__tests__"
   ]
 }
-

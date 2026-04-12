@@ -11,9 +11,8 @@ interface AppTopBarProps {
   onSearchChange: (value: string) => void;
   isScanning: boolean;
   onOpenScanOptions: (mode: LibraryMode) => void;
-  onScanSaved: () => void;
-  onAddVideoFiles: () => void;
   onCancelScan: () => void;
+  gentleUnlocked: boolean;
   scanProgress: ScanProgress | null;
   scanStageLabel: string;
   lastScanSummaryInvalidFiles: InvalidFileEntry[];
@@ -25,9 +24,8 @@ export function AppTopBar({
   onSearchChange,
   isScanning,
   onOpenScanOptions,
-  onScanSaved,
-  onAddVideoFiles,
   onCancelScan,
+  gentleUnlocked,
   scanProgress,
   scanStageLabel,
   lastScanSummaryInvalidFiles,
@@ -53,16 +51,7 @@ export function AppTopBar({
             onClick={() => onOpenScanOptions("normal")}
             type="button"
           >
-            {isScanning ? "Scanning..." : "Choose folder and import"}
-          </button>
-          <button
-            className="ghost-button"
-            disabled={isScanning}
-            onClick={onAddVideoFiles}
-            title="Add individual video files without moving them"
-            type="button"
-          >
-            ➕ Add video files
+            {isScanning ? "Scanning..." : "Scan library"}
           </button>
           {isScanning ? (
             <button
@@ -73,20 +62,17 @@ export function AppTopBar({
             >
               ⏹ Stop scan
             </button>
-          ) : (
-            <button
-              className="ghost-button"
-              onClick={onScanSaved}
-              title="Scan saved folders (F5)"
-              type="button"
-            >
-              ▶ Scan saved folders
-            </button>
-          )}
+          ) : null}
+          <span
+            className={gentleUnlocked ? "monitor-status active" : "monitor-status"}
+            title="Toggle Gentle mode with Ctrl+Alt+D"
+          >
+            Gentle {gentleUnlocked ? "on" : "off"} · Ctrl+Alt+D
+          </span>
         </div>
       </header>
 
-      {scanProgress && (
+      {scanProgress && isScanning && (
         <section className="panel scan-inline-summary">
           <div className="scan-inline-row">
             <span className={isScanning ? "monitor-status active" : "monitor-status"}>{scanStageLabel}</span>

@@ -1,4 +1,6 @@
+
 import crypto from "node:crypto";
+import { existsSync } from "node:fs";
 import Database from "better-sqlite3";
 import type {
   MetadataSettings,
@@ -6,7 +8,9 @@ import type {
   LibraryRoots,
   MovieRecord,
   OrganizationSettings,
+  PlaybackCheckpoint,
   PlayerSettings,
+  ScanHistoryEntry,
   SubtitleRecord
 } from "../shared/contracts";
 import { DEFAULT_ORGANIZATION_SETTINGS } from "../shared/organizationTemplates";
@@ -32,6 +36,20 @@ interface SubtitleRow {
   movie_id: string;
   language: string;
   path: string;
+}
+
+interface ActressPhotoGalleryRow {
+  id: string;
+  name: string;
+  photo_url: string;
+  sort_order: number;
+  created_at: string;
+}
+
+interface ActressProfileRow {
+  name: string;
+  region: string;
+  updated_at: string;
 }
 
 export interface MovieInput {
@@ -64,12 +82,117 @@ const DEFAULT_METADATA_SETTINGS: MetadataSettings = {
   tmdbReadAccessToken: "",
   language: "en-US",
   region: "US",
-  autoFetchWebPosters: true
+  autoFetchWebPosters: true,
+  tmdbNonCommercialUse: false,
+  sourceProfile: "auto"
 };
 
+const DEFAULT_GENTLE_SHORTCUT = "Ctrl+Alt+D";
+const DEFAULT_THEME_MODE = "dark";
 const STARTER_PIN = "2468";
+const MAX_SCAN_HISTORY_ENTRIES = 10;
+const MAX_PLAYBACK_CHECKPOINTS = 200;
 
 export class DatabaseClient {
+
+    getGentleShortcut(): string {
+      return this.getSetting("gentle_shortcut") || DEFAULT_GENTLE_SHORTCUT;
+    }
+
+    setGentleShortcut(shortcut: string): void {
+      this.setSetting("gentle_shortcut", shortcut);
+    }
+
+    getGentlePin(): string {
+      // Returns the hashed PIN (for internal use)
+    return this.getSetting("gentle_pin_hash") || "";
+  }
+
+  setGentlePin(pin: string): void {
+    this.setSetting("gentle_pin_hash", this.hashPin(pin));
+  }
+
+  getThemeMode(): "dark" | "light" {
+    const value = this.getSetting("theme_mode");
+    return value === "light" ? "light" : "dark";
+  }
+
+  setThemeMode(themeMode: "dark" | "light"): void {
+    this.setSetting("theme_mode", themeMode);
+  }
+
+  getActressPhotos(name: string): string[] {
+    const rows = this.db
+      .prepare(
+        "SELECT photo_url FROM actress_photo_gallery WHERE name = ? ORDER BY sort_order DESC, created_at DESC"
+      )
+      .all(name) as Array<{ photo_url: string }>;
+    return rows.map((row) => row.photo_url);
+  }
+
+  getActressRegions(): Record<string, string> {
+    const rows = this.db
+      .prepare("SELECT name, region FROM actress_profiles ORDER BY name ASC")
+      .all() as Array<{ name: string; region: string }>;
+    const result: Record<string, string> = {};
+    for (const row of rows) {
+      if (typeof row.name === "string" && typeof row.region === "string" && row.region.trim()) {
+        result[row.name] = row.region;
+      }
+    }
+    return result;
+  }
+
+  getActressRegion(name: string): string | null {
+    const row = this.db
+      .prepare("SELECT region FROM actress_profiles WHERE name = ?")
+      .get(name) as { region: string } | undefined;
+    return row?.region?.trim() ? row.region : null;
+  }
+
+  setActressRegion(name: string, region: string): void {
+    const normalized = region.trim();
+    if (!normalized) {
+      this.db.prepare("DELETE FROM actress_profiles WHERE name = ?").run(name);
+      return;
+    }
+
+    this.db
+      .prepare(
+        `INSERT INTO actress_profiles (name, region, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(name) DO UPDATE SET region = excluded.region, updated_at = excluded.updated_at`
+      )
+      .run(name, normalized, new Date().toISOString());
+  }
+
+  addActressPhoto(name: string, photoUrl: string): void {
+    const now = new Date().toISOString();
+    const nextSortOrder = this.getNextActressPhotoSortOrder(name);
+    const id = this.createActressPhotoId(name, photoUrl);
+    this.db
+      .prepare(
+        `INSERT INTO actress_photo_gallery (id, name, photo_url, sort_order, created_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           photo_url = excluded.photo_url,
+           sort_order = excluded.sort_order,
+           created_at = excluded.created_at`
+      )
+      .run(id, name, photoUrl, nextSortOrder, now);
+  }
+
+  setPrimaryActressPhoto(name: string, photoUrl: string): void {
+    const now = new Date().toISOString();
+    this.addActressPhoto(name, photoUrl);
+    this.db
+      .prepare(
+        `INSERT INTO actress_photos (name, photo_url, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(name) DO UPDATE SET photo_url = excluded.photo_url, updated_at = excluded.updated_at`
+      )
+      .run(name, photoUrl, now);
+  }
   private db: Database.Database;
 
   constructor(dbPath: string) {
@@ -92,9 +215,6 @@ export class DatabaseClient {
     const params: (string | number)[] = [];
     const includeGentle = options?.includeGentle ?? false;
     const query = options?.query?.trim() ?? "";
-    const limit = options?.limit ?? 200;
-    const offset = options?.offset ?? 0;
-
     if (!includeGentle) {
       clauses.push("library_mode = 'normal'");
     }
@@ -110,19 +230,21 @@ export class DatabaseClient {
     const sql = [
       "SELECT * FROM movies",
       clauses.length ? `WHERE ${clauses.join(" AND ")}` : "",
-      "ORDER BY updated_at DESC, title ASC",
-      "LIMIT ? OFFSET ?"
+      "ORDER BY updated_at DESC, title ASC"
     ]
       .filter(Boolean)
       .join(" ");
 
-    params.push(limit, offset);
-
     const movieRows = this.db.prepare(sql).all(...params) as MovieRow[];
     if (movieRows.length === 0) return [];
 
-    const movieIds = movieRows.map((r) => r.id);
+    const visibleRows = movieRows.filter((row) => existsSync(row.source_path));
+    const limit = options?.limit ?? 200;
+    const offset = options?.offset ?? 0;
+    const pagedRows = visibleRows.slice(offset, offset + limit);
+    const movieIds = pagedRows.map((r) => r.id);
     const placeholders = movieIds.map(() => "?").join(",");
+    if (movieIds.length === 0) return [];
     const subtitleRows = this.db
       .prepare(`SELECT * FROM subtitles WHERE movie_id IN (${placeholders}) ORDER BY language ASC`)
       .all(...movieIds) as SubtitleRow[];
@@ -134,7 +256,7 @@ export class DatabaseClient {
       subtitlesByMovie.set(row.movie_id, bucket);
     }
 
-    return movieRows.map((row) =>
+    return pagedRows.map((row) =>
       this.hydrateMovie(row, subtitlesByMovie.get(row.id) ?? [])
     );
   }
@@ -157,14 +279,14 @@ export class DatabaseClient {
     }
 
     const sql = [
-      "SELECT COUNT(*) as n FROM movies",
+      "SELECT * FROM movies",
       clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""
     ]
       .filter(Boolean)
       .join(" ");
 
-    const row = this.db.prepare(sql).get(...params) as { n: number };
-    return row.n;
+    const rows = this.db.prepare(sql).all(...params) as MovieRow[];
+    return rows.filter((row) => existsSync(row.source_path)).length;
   }
 
   getMovie(id: string): MovieRecord | null {
@@ -172,6 +294,9 @@ export class DatabaseClient {
       .prepare("SELECT * FROM movies WHERE id = ?")
       .get(id) as MovieRow | undefined;
     if (!row) {
+      return null;
+    }
+    if (!existsSync(row.source_path)) {
       return null;
     }
 
@@ -319,8 +444,16 @@ export class DatabaseClient {
     try {
       const parsed = JSON.parse(raw) as LibraryRoots;
       return {
-        normal: Array.isArray(parsed.normal) ? parsed.normal : [],
-        gentle: Array.isArray(parsed.gentle) ? parsed.gentle : []
+        normal: Array.isArray(parsed.normal)
+          ? parsed.normal.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+          : typeof (parsed as unknown as { normal?: unknown }).normal === "string"
+            ? [(parsed as unknown as { normal: string }).normal]
+            : [],
+        gentle: Array.isArray(parsed.gentle)
+          ? parsed.gentle.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+          : typeof (parsed as unknown as { gentle?: unknown }).gentle === "string"
+            ? [(parsed as unknown as { gentle: string }).gentle]
+            : []
       };
     } catch {
       return { ...DEFAULT_ROOTS };
@@ -329,8 +462,8 @@ export class DatabaseClient {
 
   setRoots(roots: LibraryRoots): void {
     const normalized = {
-      normal: Array.from(new Set(roots.normal)),
-      gentle: Array.from(new Set(roots.gentle))
+      normal: Array.from(new Set(Array.isArray(roots.normal) ? roots.normal.filter((value) => typeof value === "string" && value.trim().length > 0) : [])),
+      gentle: Array.from(new Set(Array.isArray(roots.gentle) ? roots.gentle.filter((value) => typeof value === "string" && value.trim().length > 0) : []))
     };
     this.setSetting("library_roots", JSON.stringify(normalized));
   }
@@ -400,7 +533,17 @@ export class DatabaseClient {
         autoFetchWebPosters:
           typeof parsed.autoFetchWebPosters === "boolean"
             ? parsed.autoFetchWebPosters
-            : DEFAULT_METADATA_SETTINGS.autoFetchWebPosters
+            : DEFAULT_METADATA_SETTINGS.autoFetchWebPosters,
+        tmdbNonCommercialUse:
+          typeof parsed.tmdbNonCommercialUse === "boolean"
+            ? parsed.tmdbNonCommercialUse
+            : DEFAULT_METADATA_SETTINGS.tmdbNonCommercialUse,
+        sourceProfile:
+          parsed.sourceProfile === "adult-first" ||
+          parsed.sourceProfile === "mainstream-first" ||
+          parsed.sourceProfile === "local-only"
+            ? parsed.sourceProfile
+            : DEFAULT_METADATA_SETTINGS.sourceProfile
       };
     } catch {
       return { ...DEFAULT_METADATA_SETTINGS };
@@ -452,7 +595,12 @@ export class DatabaseClient {
     subtitleColor: "#ffffff",
     autoPlayNext: false,
     rememberPosition: true,
+<<<<<<< HEAD
     seekDuration: 10
+=======
+    videoFilterPreset: "none",
+    videoFilterStrength: 50
+>>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
   };
 
   getPlayerSettings(): PlayerSettings {
@@ -467,7 +615,22 @@ export class DatabaseClient {
         subtitleColor: typeof parsed.subtitleColor === "string" ? parsed.subtitleColor : d.subtitleColor,
         autoPlayNext: typeof parsed.autoPlayNext === "boolean" ? parsed.autoPlayNext : d.autoPlayNext,
         rememberPosition: typeof parsed.rememberPosition === "boolean" ? parsed.rememberPosition : d.rememberPosition,
+<<<<<<< HEAD
         seekDuration: typeof parsed.seekDuration === "number" ? parsed.seekDuration : d.seekDuration
+=======
+        videoFilterPreset:
+          parsed.videoFilterPreset === "vivid" ||
+          parsed.videoFilterPreset === "warm" ||
+          parsed.videoFilterPreset === "cool" ||
+          parsed.videoFilterPreset === "mono" ||
+          parsed.videoFilterPreset === "sepia"
+            ? parsed.videoFilterPreset
+            : d.videoFilterPreset,
+        videoFilterStrength:
+          typeof parsed.videoFilterStrength === "number"
+            ? Math.max(0, Math.min(100, parsed.videoFilterStrength))
+            : d.videoFilterStrength
+>>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
       };
     } catch {
       return { ...DatabaseClient.DEFAULT_PLAYER_SETTINGS };
@@ -476,6 +639,77 @@ export class DatabaseClient {
 
   setPlayerSettings(settings: PlayerSettings): void {
     this.setSetting("player_settings", JSON.stringify(settings));
+  }
+
+  getPlaybackCheckpoint(movieId: string): PlaybackCheckpoint | null {
+    const checkpoints = this.getPlaybackCheckpoints();
+    const checkpoint = checkpoints[movieId];
+    if (!checkpoint) {
+      return null;
+    }
+
+    return {
+      movieId,
+      positionSeconds: checkpoint.positionSeconds,
+      updatedAt: checkpoint.updatedAt
+    };
+  }
+
+  savePlaybackCheckpoint(movieId: string, positionSeconds: number): PlaybackCheckpoint {
+    const checkpoints = this.getPlaybackCheckpoints();
+    const entry: PlaybackCheckpoint = {
+      movieId,
+      positionSeconds: Math.max(0, positionSeconds),
+      updatedAt: new Date().toISOString()
+    };
+    checkpoints[movieId] = {
+      positionSeconds: entry.positionSeconds,
+      updatedAt: entry.updatedAt
+    };
+    this.setPlaybackCheckpoints(checkpoints);
+    return entry;
+  }
+
+  clearPlaybackCheckpoint(movieId: string): void {
+    const checkpoints = this.getPlaybackCheckpoints();
+    if (!checkpoints[movieId]) {
+      return;
+    }
+
+    delete checkpoints[movieId];
+    this.setPlaybackCheckpoints(checkpoints);
+  }
+
+  getScanHistory(): ScanHistoryEntry[] {
+    const raw = this.getSetting("scan_history");
+    if (!raw) {
+      return [];
+    }
+
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (!Array.isArray(parsed)) {
+        return [];
+      }
+      return parsed
+        .filter((entry): entry is ScanHistoryEntry => {
+          if (!entry || typeof entry !== "object") return false;
+          const candidate = entry as Partial<ScanHistoryEntry>;
+          return typeof candidate.createdAt === "string" && !!candidate.summary;
+        })
+        .slice(0, MAX_SCAN_HISTORY_ENTRIES);
+    } catch {
+      return [];
+    }
+  }
+
+  appendScanHistory(summary: ScanHistoryEntry["summary"]): void {
+    const history = this.getScanHistory();
+    history.unshift({
+      createdAt: new Date().toISOString(),
+      summary
+    });
+    this.setSetting("scan_history", JSON.stringify(history.slice(0, MAX_SCAN_HISTORY_ENTRIES)));
   }
 
   createSubtitleId(movieId: string, subtitlePath: string): string {
@@ -533,6 +767,45 @@ export class DatabaseClient {
     }
   }
 
+  private getPlaybackCheckpoints(): Record<string, { positionSeconds: number; updatedAt: string }> {
+    const raw = this.getSetting("player_playback_checkpoints");
+    if (!raw) {
+      return {};
+    }
+
+    try {
+      const parsed = JSON.parse(raw) as Record<string, { positionSeconds?: unknown; updatedAt?: unknown }>;
+      const normalized: Record<string, { positionSeconds: number; updatedAt: string }> = {};
+      for (const [movieId, value] of Object.entries(parsed)) {
+        if (!value || typeof value !== "object") {
+          continue;
+        }
+
+        const positionSeconds = typeof value.positionSeconds === "number" ? value.positionSeconds : NaN;
+        const updatedAt = typeof value.updatedAt === "string" ? value.updatedAt : "";
+        if (!Number.isFinite(positionSeconds) || !updatedAt) {
+          continue;
+        }
+
+        normalized[movieId] = {
+          positionSeconds: Math.max(0, positionSeconds),
+          updatedAt
+        };
+      }
+
+      return normalized;
+    } catch {
+      return {};
+    }
+  }
+
+  private setPlaybackCheckpoints(checkpoints: Record<string, { positionSeconds: number; updatedAt: string }>): void {
+    const trimmedEntries = Object.entries(checkpoints)
+      .sort((left, right) => right[1].updatedAt.localeCompare(left[1].updatedAt))
+      .slice(0, MAX_PLAYBACK_CHECKPOINTS);
+    this.setSetting("player_playback_checkpoints", JSON.stringify(Object.fromEntries(trimmedEntries)));
+  }
+
   private migrate(): void {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS movies (
@@ -569,8 +842,16 @@ export class DatabaseClient {
       this.setRoots(DEFAULT_ROOTS);
     }
 
+    if (!this.getSetting("gentle_shortcut")) {
+      this.setSetting("gentle_shortcut", DEFAULT_GENTLE_SHORTCUT);
+    }
+
     if (!this.getSetting("gentle_pin_hash")) {
       this.setSetting("gentle_pin_hash", this.hashPin(STARTER_PIN));
+    }
+
+    if (!this.getSetting("theme_mode")) {
+      this.setThemeMode(DEFAULT_THEME_MODE);
     }
 
     if (!this.getSetting("metadata_settings")) {
@@ -579,6 +860,10 @@ export class DatabaseClient {
 
     if (!this.getSetting("organization_settings")) {
       this.setOrganizationSettings(DEFAULT_ORGANIZATION_SETTINGS);
+    }
+
+    if (!this.getSetting("scan_history")) {
+      this.setSetting("scan_history", JSON.stringify([]));
     }
 
     this.ensureColumn("movies", "poster_url", "ALTER TABLE movies ADD COLUMN poster_url TEXT");
@@ -605,7 +890,43 @@ export class DatabaseClient {
         photo_url TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS actress_photo_gallery (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        photo_url TEXT NOT NULL,
+        sort_order INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(name, photo_url)
+      );
+
+      CREATE TABLE IF NOT EXISTS actress_profiles (
+        name TEXT PRIMARY KEY,
+        region TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL
+      );
     `);
+
+    const galleryCount = this.db.prepare("SELECT COUNT(*) AS n FROM actress_photo_gallery").get() as { n: number };
+    if (galleryCount.n === 0) {
+      const primaryRows = this.db
+        .prepare("SELECT name, photo_url, updated_at FROM actress_photos")
+        .all() as Array<{ name: string; photo_url: string; updated_at: string }>;
+      for (const row of primaryRows) {
+        this.db
+          .prepare(
+            `INSERT OR IGNORE INTO actress_photo_gallery (id, name, photo_url, sort_order, created_at)
+             VALUES (?, ?, ?, ?, ?)`
+          )
+          .run(
+            this.createActressPhotoId(row.name, row.photo_url),
+            row.name,
+            row.photo_url,
+            0,
+            row.updated_at
+          );
+      }
+    }
   }
 
   getActressPhoto(name: string): string | null {
@@ -616,24 +937,42 @@ export class DatabaseClient {
   }
 
   setActressPhoto(name: string, photoUrl: string): void {
-    this.db
-      .prepare(
-        `INSERT INTO actress_photos (name, photo_url, updated_at)
-         VALUES (?, ?, ?)
-         ON CONFLICT(name) DO UPDATE SET photo_url = excluded.photo_url, updated_at = excluded.updated_at`
-      )
-      .run(name, photoUrl, new Date().toISOString());
+    this.setPrimaryActressPhoto(name, photoUrl);
+  }
+
+  removeActressPhoto(name: string, photoUrl?: string): void {
+    if (photoUrl) {
+      this.db
+        .prepare("DELETE FROM actress_photo_gallery WHERE name = ? AND photo_url = ?")
+        .run(name, photoUrl);
+      const galleryRows = this.getActressPhotos(name);
+      if (galleryRows.length > 0) {
+        this.setPrimaryActressPhoto(name, galleryRows[0]);
+      } else {
+        this.db.prepare("DELETE FROM actress_photos WHERE name = ?").run(name);
+      }
+      return;
+    }
+
+    this.db.prepare("DELETE FROM actress_photo_gallery WHERE name = ?").run(name);
+    this.db.prepare("DELETE FROM actress_photos WHERE name = ?").run(name);
   }
 
   getAllActressPhotos(): Record<string, string> {
     const rows = this.db
-      .prepare("SELECT name, photo_url FROM actress_photos")
-      .all() as { name: string; photo_url: string }[];
+      .prepare("SELECT name, photo_url, sort_order, created_at FROM actress_photo_gallery ORDER BY name ASC, sort_order DESC, created_at DESC")
+      .all() as ActressPhotoGalleryRow[];
     const result: Record<string, string> = {};
     for (const row of rows) {
-      result[row.name] = row.photo_url;
+      if (!(row.name in result)) {
+        result[row.name] = row.photo_url;
+      }
     }
     return result;
+  }
+
+  deleteActressPhoto(name: string): void {
+    this.removeActressPhoto(name);
   }
 
   private getSetting(key: string): string | null {
@@ -668,5 +1007,16 @@ export class DatabaseClient {
 
   private hashPin(pin: string): string {
     return crypto.createHash("sha256").update(pin).digest("hex");
+  }
+
+  private createActressPhotoId(name: string, photoUrl: string): string {
+    return crypto.createHash("sha1").update(`${name}:${photoUrl}`).digest("hex");
+  }
+
+  private getNextActressPhotoSortOrder(name: string): number {
+    const row = this.db
+      .prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next FROM actress_photo_gallery WHERE name = ?")
+      .get(name) as { next: number };
+    return row.next;
   }
 }

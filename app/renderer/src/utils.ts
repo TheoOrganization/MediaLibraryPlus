@@ -69,6 +69,7 @@ export function buildScanStatusMessage(summary: ScanSummary): string {
     const errorSuffix = summary.errors.length > 0 ? ` First issue: ${summary.errors[0]}` : "";
     return `Scan finished, but no video files were found in the selected folder.${errorSuffix}`;
   }
+  const subtitleSearchLogs = summary.subtitleSearchLogs ?? [];
   const scannedFolders = [...summary.scannedRoots.normal, ...summary.scannedRoots.gentle].length;
   const blockedSuffix =
     summary.invalidFiles.length > 0
@@ -79,7 +80,11 @@ export function buildScanStatusMessage(summary: ScanSummary): string {
     additionalIssues > 0
       ? ` ${additionalIssues} additional issue${additionalIssues === 1 ? "" : "s"} were logged.`
       : "";
-  return `Scan complete. ${summary.imported} entries synced across ${summary.discovered} discovered file${summary.discovered === 1 ? "" : "s"} from ${scannedFolders} folder${scannedFolders === 1 ? "" : "s"}.${blockedSuffix}${issueSuffix}`;
+  const subtitleSuffix =
+    subtitleSearchLogs.length > 0
+      ? ` Subtitle lookup: ${subtitleSearchLogs[0]}${subtitleSearchLogs.length > 1 ? ` (+${subtitleSearchLogs.length - 1} more)` : ""}`
+      : "";
+  return `Scan complete. ${summary.imported} entries synced across ${summary.discovered} discovered file${summary.discovered === 1 ? "" : "s"} from ${scannedFolders} folder${scannedFolders === 1 ? "" : "s"}.${blockedSuffix}${issueSuffix}${subtitleSuffix}`;
 }
 
 export function getRejectedStatusLabel(status: ScanRejectedFile["status"]): string {
@@ -129,6 +134,50 @@ export function buildOrganizationPreview(
     ).join("/"),
     fileName: renderOrganizationFileTemplate(settings.fileNameTemplate, values, fallbackMovieName)
   };
+}
+
+export function deriveStudioName(movie: Pick<MovieRecord, "videoId" | "keywords">): string {
+  return movie.videoId?.split("-")[0] ?? movie.keywords[0] ?? "Unknown Studio";
+}
+
+export function deriveTagLabel(movie: Pick<MovieRecord, "keywords" | "libraryMode">): string {
+  return movie.keywords[0] ?? movie.libraryMode;
+}
+
+export function deriveRegionLabel(
+  movie: Pick<MovieRecord, "title" | "keywords" | "videoId" | "libraryMode">
+): string {
+  const haystack = [
+    movie.title,
+    movie.videoId ?? "",
+    movie.keywords.join(" "),
+    movie.libraryMode
+  ]
+    .join(" ")
+    .toLowerCase();
+
+  const rules: Array<[string, RegExp[]]> = [
+    ["Japan", [/\bjapan(?:ese)?\b/i, /\bjav\b/i, /\bjp\b/i]],
+    ["Chinese", [/\bchina(?:ese)?\b/i, /\bcn\b/i, /\bmandarin\b/i]],
+    ["America", [/\bamerica(?:n)?\b/i, /\busa\b/i, /\bus\b/i, /\benglish\b/i]],
+    ["Spain", [/\bspain(?:ish)?\b/i, /\bes\b/i, /\bespa(?:ña|na)\b/i]],
+    ["Korea", [/\bkorea(?:n)?\b/i, /\bkr\b/i]],
+    ["France", [/\bfrance(?:se|es)?\b/i, /\bfr\b/i]],
+    ["Germany", [/\bgermany(?:an)?\b/i, /\bde\b/i]],
+    ["Italy", [/\bitaly(?:an)?\b/i, /\bit\b/i]],
+  ];
+
+  for (const [region, patterns] of rules) {
+    if (patterns.some((pattern) => pattern.test(haystack))) {
+      return region;
+    }
+  }
+
+  if (movie.libraryMode === "gentle" || /\b[0-9]{2,4}[a-z]{0,2}-[0-9]{2,4}\b/i.test(haystack)) {
+    return "Japan";
+  }
+
+  return "Unknown";
 }
 
 export function getPosterSourceLabel(source: MovieRecord["posterSource"]): string {

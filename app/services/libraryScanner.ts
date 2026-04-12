@@ -5,7 +5,7 @@ import { probeVideoFile, runFfmpeg } from "./ffmpegService";
 import {
   enrichMoviePoster,
   enrichActressPhotos,
-  fetchOnlineMovieMetadataByVideoId,
+  resolveOnlineMovieMetadata,
   type OnlineMovieMetadata
 } from "./metadataService";
 import {
@@ -16,9 +16,11 @@ import {
   savePosterToFolder,
   writeMovieNfo
 } from "./libraryLayout";
+import { moveFile } from "./fileService";
 import type {
   DuplicateFile,
   DuplicateGroup,
+  MetadataSettings,
   LibraryMode,
   LibraryRoots,
   OrganizationSettings,
@@ -27,6 +29,7 @@ import type {
   ScanProgress,
   ScanRejectedFile,
   ScanSummary,
+  SubtitleLanguagePreference,
   SubtitleRecord
 } from "../shared/contracts";
 import {
@@ -61,6 +64,12 @@ interface ProcessingResult {
   folderPath: string;
   subtitles: SubtitleCandidate[];
   warnings: string[];
+  subtitleSearchLog: string | null;
+}
+
+interface DownloadedSubtitleResult {
+  subtitle: SubtitleCandidate;
+  matchedQuery: string;
 }
 
 type ValidationResult =
@@ -77,12 +86,14 @@ export const DEFAULT_SCAN_OPTIONS: ScanAutomationOptions = {
   importOnlyCompleteVideos: true,
   importBetterQuality: true,
   autoResolveDuplicates: false,
-  moveRename: false,
+  moveRename: true,
   copyToLibrary: false,
   scanAllSubfolders: true,
   resolveLongPath: true,
   autoConvertToMp4: false,
   autoMatchSubtitle: true,
+  autoDownloadSubtitleFromSubtitleCat: true,
+  preferredSubtitleLanguage: "zh-hans",
   addToNormalModeLibrary: true,
   addToGentleModeLibrary: false
 };
@@ -118,6 +129,7 @@ export async function scanLibraries(
   let skipped = 0;
   let processedFiles = 0;
   const errors: string[] = [];
+  const subtitleSearchLogs: string[] = [];
   const invalidFiles: ScanRejectedFile[] = [];
   const candidates: ScanCandidate[] = [];
 
@@ -148,7 +160,9 @@ export async function scanLibraries(
       });
 
       try {
-        const videoFiles = await walkForVideos(root, scanOptions.scanAllSubfolders);
+        const videoFiles = await walkForVideos(root, scanOptions.scanAllSubfolders, (warning) => {
+          errors.push(`${libraryMode}:${warning}`);
+        });
         for (const videoFile of videoFiles) {
           const parsed = parseMetadata(
             path.basename(videoFile, path.extname(videoFile))
@@ -200,6 +214,7 @@ export async function scanLibraries(
       imported,
       skipped,
       errors,
+      subtitleSearchLogs,
       invalidFiles,
       duplicateGroups: [],
       scannedRoots: rootsToScan,
@@ -228,6 +243,18 @@ export async function scanLibraries(
         autoSelected: i === 0
       }))
     }));
+
+  // Diagnostic: log duplicate groups and file details for verification
+  if (duplicateGroups.length > 0) {
+    for (const dg of duplicateGroups) {
+      // eslint-disable-next-line no-console
+      console.log(`[scanner] DuplicateGroup key=${dg.key} videoId=${dg.videoId} title=${dg.title}`);
+      for (const f of dg.files) {
+        // eslint-disable-next-line no-console
+        console.log(`[scanner]  - ${f.path} size=${f.fileSize} res=${f.resolution} auto=${f.autoSelected}`);
+      }
+    }
+  }
 
   for (const group of processingGroups) {
     if (cancelToken?.cancelled) break;
@@ -276,8 +303,13 @@ export async function scanLibraries(
       try {
         const onlineMetadata = await resolveOnlineImportMetadata(
           candidate.mode,
-          candidate.parsed.videoId
+          candidate.parsed.videoId,
+          candidate.parsed.title,
+          candidate.parsed.year,
+          candidate.videoFile,
+          metadataSettings
         );
+<<<<<<< HEAD
         // Read .nfo sidecar for metadata (actresses, title, etc.)
         const nfoData = await readNfoMetadata(candidate.videoFile);
 
@@ -287,6 +319,10 @@ export async function scanLibraries(
           : nfoData.actresses?.length
             ? nfoData.actresses
             : [];
+=======
+        const resolvedVideoId = onlineMetadata?.videoId ?? candidate.parsed.videoId;
+        const actresses = onlineMetadata?.actresses ?? [];
+>>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
 
         // Fetch actress profile photos in background (best-effort)
         if (actresses.length > 0) {
@@ -301,8 +337,13 @@ export async function scanLibraries(
           root: candidate.root,
           videoPath: candidate.videoFile,
           title: candidate.parsed.title,
+<<<<<<< HEAD
           year: candidate.parsed.year ?? nfoData.year ?? null,
           videoId: candidate.parsed.videoId ?? nfoData.videoId ?? null,
+=======
+          year: candidate.parsed.year,
+          videoId: resolvedVideoId,
+>>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
           actresses,
           modelName: onlineMetadata?.modelName ?? nfoData.studio ?? null,
           subtitles,
@@ -312,6 +353,9 @@ export async function scanLibraries(
 
         for (const warning of processed.warnings) {
           errors.push(`${candidate.mode}:${processed.videoPath} - ${warning}`);
+        }
+        if (processed.subtitleSearchLog) {
+          subtitleSearchLogs.push(`${candidate.parsed.title} - ${processed.subtitleSearchLog}`);
         }
 
         const existingId = database.findMovieIdBySourcePath(processed.videoPath);
@@ -326,7 +370,7 @@ export async function scanLibraries(
           id: movieId,
           title: candidate.parsed.title,
           year: candidate.parsed.year,
-          videoId: candidate.parsed.videoId,
+          videoId: resolvedVideoId,
           sourcePath: processed.videoPath,
           folderPath: processed.folderPath,
           libraryMode: candidate.mode,
@@ -398,6 +442,7 @@ export async function scanLibraries(
     imported,
     skipped,
     errors,
+    subtitleSearchLogs,
     invalidFiles,
     duplicateGroups,
     scannedRoots: rootsToScan,
@@ -405,17 +450,27 @@ export async function scanLibraries(
   };
 }
 
-async function walkForVideos(root: string, recursive: boolean): Promise<string[]> {
-  const entries = await fs.readdir(root, {
-    withFileTypes: true
-  });
+async function walkForVideos(
+  root: string,
+  recursive: boolean,
+  onWarning?: (warning: string) => void
+): Promise<string[]> {
+  let entries;
+  try {
+    entries = await fs.readdir(root, {
+      withFileTypes: true
+    });
+  } catch (error) {
+    onWarning?.(`${root} - ${formatError(error)}`);
+    return [];
+  }
   const videoFiles: string[] = [];
 
   for (const entry of entries) {
     const resolved = path.join(root, entry.name);
     if (entry.isDirectory()) {
       if (recursive) {
-        videoFiles.push(...(await walkForVideos(resolved, true)));
+        videoFiles.push(...(await walkForVideos(resolved, true, onWarning)));
       }
       continue;
     }
@@ -473,6 +528,7 @@ async function applyProcessingOptions(params: {
   let currentVideoPath = params.videoPath;
   let currentFolderPath = path.dirname(currentVideoPath);
   let currentSubtitles = [...params.subtitles];
+  let subtitleSearchLog: string | null = null;
   const originalVideoDirectory = path.dirname(params.videoPath);
   const workspaceRoot =
     params.libraryMode === "gentle"
@@ -596,23 +652,54 @@ async function applyProcessingOptions(params: {
     currentSubtitles = movedSubtitles;
   }
 
+<<<<<<< HEAD
   // Write .nfo sidecar for all library modes
   if (needsOrganizedPlacement) {
+=======
+  if (
+    params.scanOptions.autoDownloadSubtitleFromSubtitleCat &&
+    params.videoId &&
+    currentSubtitles.length === 0
+  ) {
+>>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
     try {
-      await writeMovieNfo({
+      const downloadedSubtitle = await downloadBestSubtitleFromSubtitleCat({
         directory: currentFolderPath,
-        libraryMode: params.libraryMode,
         title: params.title,
         year: params.year,
         videoId: params.videoId,
         actresses: params.actresses,
         modelName: params.modelName,
-        sourcePath: currentVideoPath,
+        preferredLanguage: params.scanOptions.preferredSubtitleLanguage,
+        resolveLongPath: params.scanOptions.resolveLongPath,
         organizationSettings: params.organizationSettings
       });
+
+      if (downloadedSubtitle) {
+        currentSubtitles = [downloadedSubtitle.subtitle];
+        subtitleSearchLog = downloadedSubtitle.matchedQuery === params.videoId
+          ? `SubtitleCat matched using video ID "${downloadedSubtitle.matchedQuery}".`
+          : `SubtitleCat matched using fallback query "${downloadedSubtitle.matchedQuery}".`;
+      }
     } catch (error) {
-      warnings.push(`NFO write failed: ${formatError(error)}`);
+      warnings.push(`SubtitleCat download failed: ${formatError(error)}`);
     }
+  }
+
+  try {
+    await writeMovieNfo({
+      directory: currentFolderPath,
+      libraryMode: params.libraryMode,
+      title: params.title,
+      year: params.year,
+      videoId: params.videoId,
+      actresses: params.actresses,
+      modelName: params.modelName,
+      sourcePath: currentVideoPath,
+      organizationSettings: params.organizationSettings
+    });
+  } catch (error) {
+    warnings.push(`NFO write failed: ${formatError(error)}`);
   }
 
   await cleanupDirectory(originalVideoDirectory);
@@ -624,7 +711,8 @@ async function applyProcessingOptions(params: {
     videoPath: currentVideoPath,
     folderPath: currentFolderPath,
     subtitles: currentSubtitles,
-    warnings
+    warnings,
+    subtitleSearchLog
   };
 }
 
@@ -641,6 +729,236 @@ async function convertVideoToMp4(sourcePath: string, targetPath: string): Promis
     "+faststart",
     targetPath
   ]);
+}
+
+async function downloadBestSubtitleFromSubtitleCat(params: {
+  directory: string;
+  title: string;
+  year: number | null;
+  videoId: string;
+  actresses: string[];
+  modelName: string | null;
+  preferredLanguage: SubtitleLanguagePreference;
+  resolveLongPath: boolean;
+  organizationSettings: OrganizationSettings;
+}): Promise<DownloadedSubtitleResult | null> {
+  const searchQueries = buildSubtitleSearchQueries(params.videoId, params.title);
+  const { query: matchedQuery, results } = await fetchSubtitleCatResultsForQueries(searchQueries);
+  if (!matchedQuery || results.length === 0) {
+    return null;
+  }
+
+  const preferred =
+    results.find((result) => matchesPreferredSubtitleLanguage(result, params.preferredLanguage)) ??
+    results.find((result) => matchesPreferredSubtitleLanguage(result, "en")) ??
+    results[0];
+  const content = await downloadSubtitleContent(preferred.downloadUrl);
+  if (!content) {
+    return null;
+  }
+
+  const targetSubtitlePath = await ensureUniquePath(
+    buildTargetSubtitlePath({
+      directory: params.directory,
+      title: params.title,
+      year: params.year,
+      videoId: params.videoId,
+      actresses: params.actresses,
+      modelName: params.modelName,
+      language: preferred.languageCode || "und",
+      extension: ".srt",
+      subtitleCount: 1,
+      resolveLongPath: params.resolveLongPath,
+      organizationSettings: params.organizationSettings
+    })
+  );
+
+  await fs.writeFile(targetSubtitlePath, content, "utf8");
+
+  return {
+    subtitle: {
+      language: (preferred.languageCode || "und").toUpperCase(),
+      path: targetSubtitlePath
+    },
+    matchedQuery
+  };
+}
+
+async function fetchSubtitleCatResultsForQueries(
+  queries: string[]
+): Promise<{ query: string | null; results: SubtitleCatResult[] }> {
+  for (const query of queries) {
+    const results = await fetchSubtitleCatResults(query);
+    if (results.length > 0) {
+      return { query, results };
+    }
+  }
+
+  return { query: null, results: [] };
+}
+
+function buildSubtitleSearchQueries(videoId: string, title: string): string[] {
+  const cleanedTitle = title
+    .replace(/[._]+/g, " ")
+    .replace(/\b(19\d{2}|20\d{2})\b/g, " ")
+    .replace(/\b(2160p|1080p|720p|480p|4k|bluray|webrip|x264|x265|aac|h264)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return Array.from(
+    new Set(
+      [videoId, cleanedTitle, title]
+        .map((value) => value.trim())
+        .filter((value) => value.length >= 3)
+    )
+  );
+}
+
+interface SubtitleCatResult {
+  id: string;
+  title: string;
+  language: string;
+  languageCode: string;
+  downloadUrl: string;
+  downloads: number;
+}
+
+async function fetchSubtitleCatResults(query: string): Promise<SubtitleCatResult[]> {
+  async function searchOnce(q: string): Promise<SubtitleCatResult[]> {
+    const url = `https://www.subtitlecat.com/index.php?search=${encodeURIComponent(q)}`;
+    const response = await fetch(url, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.5"
+      }
+    });
+    if (!response.ok) return [];
+    const html = await response.text();
+    const results: SubtitleCatResult[] = [];
+    const lines = html.split(/\r?\n/);
+
+    for (const line of lines) {
+      const linkMatch = line.match(/href=\"(\/sub\/[^\"]+\.srt)\"/i);
+      if (!linkMatch) continue;
+
+      const rawUrl = linkMatch[1];
+      const downloadUrl = `https://www.subtitlecat.com${rawUrl}`;
+      const titleMatch = line.match(/>([^<]{3,})<\/a>/i);
+      const title = titleMatch?.[1]?.trim() ?? q;
+      const langMatch =
+        line.match(/translated from ([A-Za-z]+)/i) ??
+        line.match(/alt=\"([A-Za-z ]{2,30})\"/i);
+      const language = langMatch?.[1]?.trim() ?? "Unknown";
+      const languageCode = language.toLowerCase().slice(0, 2) || "und";
+      const downloadsMatch =
+        line.match(/(\d[\d,]*)\s*(?:downloads?|dl)\b/i) ??
+        line.match(/⬇\s*(\d[\d,]*)/i);
+      const downloads = downloadsMatch ? Number(downloadsMatch[1].replace(/,/g, "")) : 0;
+      const id = `${languageCode}-${results.length}`;
+
+      if (!results.some((result) => result.downloadUrl === downloadUrl)) {
+        results.push({ id, title, language, languageCode, downloadUrl, downloads });
+      }
+    }
+
+    const normalizedQuery = q.toUpperCase();
+    return results
+      .filter(
+        (result) =>
+          result.title.toUpperCase().includes(normalizedQuery) ||
+          normalizedQuery.includes(result.title.toUpperCase())
+      )
+      .sort((left, right) => right.downloads - left.downloads || left.title.localeCompare(right.title))
+      .slice(0, 30);
+  }
+
+  try {
+    let results = await searchOnce(query);
+    if (results.length === 0 && query !== query.toUpperCase()) {
+      results = await searchOnce(query.toUpperCase());
+    }
+    return results;
+  } catch {
+    return [];
+  }
+}
+
+async function downloadSubtitleContent(url: string): Promise<string | null> {
+  try {
+    const response = await fetch(url, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+      }
+    });
+    if (!response.ok) {
+      return null;
+    }
+    return await response.text();
+  } catch {
+    return null;
+  }
+}
+
+function matchesPreferredSubtitleLanguage(
+  result: SubtitleCatResult,
+  preferredLanguage: SubtitleLanguagePreference
+): boolean {
+  const language = result.language.toLowerCase();
+  const code = result.languageCode.toLowerCase();
+
+  if (preferredLanguage === "zh-hans") {
+    return code === "zh" || language.includes("simplified") || language.includes("chinese simplified");
+  }
+
+  if (preferredLanguage === "zh-hant") {
+    return code === "zh" || language.includes("traditional") || language.includes("chinese traditional");
+  }
+
+  if (preferredLanguage === "zh") {
+    return code === "zh" || language.includes("chinese");
+  }
+
+  return code === preferredLanguage || language.includes(expandLanguageLabel(preferredLanguage));
+}
+
+function expandLanguageLabel(preferredLanguage: SubtitleLanguagePreference): string {
+  switch (preferredLanguage) {
+    case "en":
+      return "english";
+    case "ja":
+      return "japanese";
+    case "ko":
+      return "korean";
+    case "fr":
+      return "french";
+    case "es":
+      return "spanish";
+    case "de":
+      return "german";
+    case "pt":
+      return "portuguese";
+    case "th":
+      return "thai";
+    case "vi":
+      return "vietnamese";
+    case "id":
+      return "indonesian";
+    case "ar":
+      return "arabic";
+    case "ru":
+      return "russian";
+    case "it":
+      return "italian";
+    case "zh-hans":
+      return "simplified";
+    case "zh-hant":
+      return "traditional";
+    case "zh":
+      return "chinese";
+    default:
+      return preferredLanguage;
+  }
 }
 
 function buildProcessingGroups(
@@ -668,13 +986,33 @@ function buildProcessingGroups(
 }
 
 function compareCandidateQuality(left: ScanCandidate, right: ScanCandidate): number {
-  const leftResolution = resolutionScore(left.parsed.resolution);
-  const rightResolution = resolutionScore(right.parsed.resolution);
-  if (leftResolution !== rightResolution) {
-    return leftResolution - rightResolution;
+  // Primary preference: larger file size
+  const sizeDiff = left.fileSize - right.fileSize;
+  if (sizeDiff !== 0) return sizeDiff;
+
+  // Secondary preference: prefer base name (no A/B suffix) over suffixed variants
+  const leftStem = path.basename(left.videoFile, path.extname(left.videoFile));
+  const rightStem = path.basename(right.videoFile, path.extname(right.videoFile));
+  const leftSuffixMatch = leftStem.match(/[- _]([A-Za-z])$/);
+  const rightSuffixMatch = rightStem.match(/[- _]([A-Za-z])$/);
+  const leftSuffix = leftSuffixMatch ? leftSuffixMatch[1].toUpperCase() : null;
+  const rightSuffix = rightSuffixMatch ? rightSuffixMatch[1].toUpperCase() : null;
+
+  if (leftSuffix && !rightSuffix) return -1; // right is base -> prefer right
+  if (!leftSuffix && rightSuffix) return 1;  // left is base -> prefer left
+
+  // If both have single-letter suffixes, prefer A over B
+  if (leftSuffix && rightSuffix && leftSuffix !== rightSuffix) {
+    if (leftSuffix === "A" && rightSuffix === "B") return 1;
+    if (leftSuffix === "B" && rightSuffix === "A") return -1;
   }
 
-  return left.fileSize - right.fileSize;
+  // Fallback to resolution score
+  const leftResolution = resolutionScore(left.parsed.resolution);
+  const rightResolution = resolutionScore(right.parsed.resolution);
+  if (leftResolution !== rightResolution) return leftResolution - rightResolution;
+
+  return 0;
 }
 
 function resolutionScore(resolution: string): number {
@@ -711,6 +1049,17 @@ async function validateCandidateBeforeImport(
       ok: false,
       status: probeResult.status ?? "invalid",
       reason: probeResult.reason ?? "The media probe rejected this file."
+    };
+  }
+
+  if (
+    typeof probeResult.durationSeconds === "number" &&
+    probeResult.durationSeconds < 20 * 60
+  ) {
+    return {
+      ok: false,
+      status: "incomplete",
+      reason: "File is shorter than 20 minutes and does not meet the completed-file import rule."
     };
   }
 
@@ -837,6 +1186,7 @@ function parseMetadata(stem: string): ParsedMetadata {
 }
 
 async function resolveOnlineImportMetadata(
+<<<<<<< HEAD
   _mode: LibraryMode,
   videoId: string | null
 ): Promise<OnlineMovieMetadata | null> {
@@ -844,8 +1194,38 @@ async function resolveOnlineImportMetadata(
     return null;
   }
 
+=======
+  mode: LibraryMode,
+  videoId: string | null,
+  title: string,
+  year: number | null,
+  sourcePath: string,
+  metadataSettings: MetadataSettings
+): Promise<OnlineMovieMetadata | null> {
+>>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
   try {
-    return await fetchOnlineMovieMetadataByVideoId(videoId);
+    return await resolveOnlineMovieMetadata(
+      {
+        title,
+        year,
+        videoId,
+        sourcePath
+      },
+      metadataSettings,
+      {
+        progress: {
+          stage: "processing",
+          mode,
+          currentRoot: null,
+          currentFile: sourcePath,
+          processedFiles: 0,
+          totalFiles: 0,
+          imported: 0,
+          skipped: 0,
+          message: "Resolving metadata"
+        }
+      }
+    );
   } catch {
     return null;
   }
@@ -927,37 +1307,7 @@ async function ensureUniquePath(initialPath: string): Promise<string> {
 /** Robust file move for Windows + cross-device scenarios.
  *  Handles: EXDEV (cross-drive), EPERM/EACCES (read-only attr / ACL),
  *  EBUSY (file locked — retries up to 5× with 300 ms back-off). */
-async function moveFile(sourcePath: string, targetPath: string): Promise<void> {
-  // Retry loop for locked files (EBUSY / EPERM on Windows)
-  const RETRIES = 5;
-  const RETRY_DELAY_MS = 300;
-
-  for (let attempt = 1; attempt <= RETRIES; attempt++) {
-    try {
-      await fs.rename(sourcePath, targetPath);
-      return; // success
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-
-      // Transient lock — wait and retry
-      if ((code === "EBUSY" || code === "EPERM") && attempt < RETRIES) {
-        await new Promise<void>((resolve) => setTimeout(resolve, RETRY_DELAY_MS * attempt));
-        continue;
-      }
-
-      // Cross-device OR persistent permission error → fall back to copy + delete
-      if (code === "EXDEV" || code === "EPERM" || code === "EACCES") {
-        await fs.copyFile(sourcePath, targetPath);
-        // Strip read-only attribute before deleting (Windows ACL)
-        await fs.chmod(sourcePath, 0o666).catch(() => undefined);
-        await fs.unlink(sourcePath);
-        return;
-      }
-
-      throw error;
-    }
-  }
-}
+// Use robust moveFile from fileService (handles long-path, locks, EXDEV, etc.)
 
 async function cleanupDirectory(directory: string): Promise<void> {
   if (!(await exists(directory))) {

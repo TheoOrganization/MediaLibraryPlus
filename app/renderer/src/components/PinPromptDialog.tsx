@@ -11,12 +11,10 @@ export function PinPromptDialog({ pinInput, onPinChange, onUnlock, onClose }: Pi
   return (
     <div className="modal-backdrop">
       <div className="modal-card">
-        <p className="eyebrow">Hidden unlock</p>
-        <h3>Open gentle mode for this session</h3>
         <input
           className="search-input"
           inputMode="numeric"
-          maxLength={8}
+          maxLength={4}
           onChange={(event) => onPinChange(event.target.value)}
           placeholder="Enter PIN"
           type="password"
@@ -27,6 +25,7 @@ export function PinPromptDialog({ pinInput, onPinChange, onUnlock, onClose }: Pi
             className="primary-button"
             onClick={onUnlock}
             type="button"
+            disabled={pinInput.length !== 4}
           >
             Unlock
           </button>

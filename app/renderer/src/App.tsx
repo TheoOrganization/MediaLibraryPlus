@@ -1,5 +1,6 @@
 import React, {
   useEffect,
+  useMemo,
   useRef,
   useState
 } from "react";
@@ -13,12 +14,18 @@ import { AppSidebar } from "./components/AppSidebar";
 import { AppTopBar } from "./components/AppTopBar";
 import { ActressesPage } from "./components/ActressesPage";
 import { ContextMenu } from "./components/ContextMenu";
+import { ActressContextMenu } from "./components/ActressContextMenu";
 import { HomePage } from "./components/HomePage";
 import { LibraryPage } from "./components/LibraryPage";
 import { SearchPage } from "./components/SearchPage";
 import { DuplicateResolutionModal } from "./components/DuplicateResolutionModal";
+<<<<<<< HEAD
 import { PinPromptDialog } from "./components/PinPromptDialog";
+=======
+import { MovieTile } from "./components/MovieTile";
+>>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
 import { PlayerPage } from "./components/PlayerPage";
+import { PinPromptDialog } from "./components/PinPromptDialog";
 import { ScanOptionsDialog } from "./components/ScanOptionsDialog";
 import { ScanToast } from "./components/ScanToast";
 import { SettingsPage } from "./components/SettingsPage";
@@ -42,7 +49,7 @@ import {
 const pages: { id: AppPage; label: string }[] = [
   { id: "home", label: "Home" },
   { id: "library", label: "Library" },
-  { id: "search", label: "Search" },
+  { id: "search", label: "Sub-Gen" },
   { id: "actresses", label: "Actresses" },
   { id: "player", label: "▶ Player" },
   { id: "settings", label: "Settings" }
@@ -58,16 +65,23 @@ export function App() {
   const [appState, setAppState] = useState<AppShellState | null>(null);
   const [activePage, setActivePage] = useState<AppPage>("home");
   const [statusMessage, setStatusMessage] = useState("Preparing local library...");
-  const [showPinPrompt, setShowPinPrompt] = useState(false);
   const [showScanOptionsPrompt, setShowScanOptionsPrompt] = useState(false);
   const [pendingScanMode, setPendingScanMode] = useState<LibraryMode>("normal");
+  const [showPinPrompt, setShowPinPrompt] = useState(false);
   const [pinInput, setPinInput] = useState("");
   const [contextMenu, setContextMenu] = useState<{
     movie: MovieRecord;
     x: number;
     y: number;
   } | null>(null);
+  const [actressContextMenu, setActressContextMenu] = useState<{
+    name: string;
+    x: number;
+    y: number;
+  } | null>(null);
   const [isRefreshingActressPhotos, setIsRefreshingActressPhotos] = useState(false);
+  const [actressRegions, setActressRegions] = useState<Record<string, string>>({});
+  const [selectedActressRegionDraft, setSelectedActressRegionDraft] = useState("");
 
   // ── Custom hooks ──────────────────────────────────────────────────────────
   const settings = useSettings({
@@ -80,9 +94,11 @@ export function App() {
   const {
     metadataDraft, setMetadataDraft,
     organizationDraft, setOrganizationDraft,
+    themeModeDraft, setThemeModeDraft,
     focusedOrganizationField, setFocusedOrganizationField,
     scanOptionsDraft, setScanOptionsDraft,
     initFromAppState,
+    handleSaveThemeMode,
     handleSaveMetadataSettings,
     handleSaveOrganizationSettings,
     insertOrganizationToken,
@@ -116,6 +132,7 @@ export function App() {
     actressPhotos, setActressPhotos,
     selectedActress, setSelectedActress,
     actressModeFilter, setActressModeFilter,
+    actressSortMode, setActressSortMode,
     actressGridCols, changeActressGridCols,
     gridColumns, changeGridColumns,
     sortedMovies, actressDirectory, deferredSearch,
@@ -126,17 +143,40 @@ export function App() {
     gentleUnlocked: appState?.gentleUnlocked,
     isScanning,
     setActivePage,
+    actressRegions,
   });
+
+  const [selectedActressPhotos, setSelectedActressPhotos] = useState<string[]>([]);
 
   // Wire scan refresh to the live refreshMovies from useLibrary
   refreshMoviesRef.current = () => void refreshMovies();
 
-  const player = usePlayer({ desktopApi, movies, allMoviesPool });
+  const player = usePlayer({
+    desktopApi,
+    movies,
+    allMoviesPool,
+    onSubtitleInstalled: async () => {
+      if (!desktopApi) {
+        return;
+      }
+      try {
+        const [nextMovies, allMovies] = await Promise.all([
+          desktopApi.listMovies(undefined, PAGE_SIZE, 0),
+          desktopApi.listAllMovies()
+        ]);
+        setMovies(nextMovies);
+        setAllMoviesPool(allMovies);
+      } catch {
+        // keep current state if refresh fails
+      }
+    }
+  });
   const {
     videoRef,
     playerContainerRef,
     playerConfigRef,
     playerMovieIdRef,
+    pendingRestorePositionRef,
     playerMovieId, setPlayerMovieId,
     playerFileUrl, setPlayerFileUrl,
     playerPlaying, setPlayerPlaying,
@@ -162,6 +202,8 @@ export function App() {
     playerShowConfig, setPlayerShowConfig,
     playerIsFullscreen,
     loadMovieIntoPlayer,
+    handlePlaybackTimeUpdate,
+    handlePlaybackEnded,
     applySubtitle,
     handleDownloadSubtitle,
     handleSearchSubtitles,
@@ -177,11 +219,14 @@ export function App() {
     handleGridMouseDown, handleTileClick, toggleSelected,
   } = useSelection({ moviesRef, activePageRef });
 
-  const selectedMovie = movies.find((movie) => movie.id === selectedMovieId) ?? null;
-  const selectedIdSet = new Set(selectedIds);
-  const organizationPreview = buildOrganizationPreview(
-    organizationDraft,
-    selectedMovie
+  const selectedMovie = useMemo(
+    () => movies.find((movie) => movie.id === selectedMovieId) ?? null,
+    [movies, selectedMovieId]
+  );
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const organizationPreview = useMemo(
+    () => buildOrganizationPreview(organizationDraft, selectedMovie),
+    [organizationDraft, selectedMovie]
   );
 
   const {
@@ -195,6 +240,8 @@ export function App() {
     handleScanSaved,
     openScanOptions,
     handleConfirmScanOptions,
+    scanSourceMode,
+    setScanSourceMode,
   } = useScanHandlers({
     desktopApi,
     appState,
@@ -216,7 +263,6 @@ export function App() {
   const {
     handleMoveOne,
     handleBatchMove,
-    handleUnlock,
     selectMissingPosterTitles,
     handlePickLibraryFolder,
   } = useLibraryActions({
@@ -224,9 +270,6 @@ export function App() {
     movies,
     selectedIds,
     setSelectedIds,
-    pinInput,
-    setShowPinPrompt,
-    setPinInput,
     deferredSearch,
     refreshMovies,
     initFromAppState,
@@ -286,8 +329,55 @@ export function App() {
     setStatusMessage,
   });
 
+  useEffect(() => {
+    if (!desktopApi || !selectedActress) {
+      setSelectedActressPhotos([]);
+      setSelectedActressRegionDraft("");
+      return;
+    }
+
+    void desktopApi
+      .actressListPhotos(selectedActress)
+      .then(setSelectedActressPhotos)
+      .catch(() => setSelectedActressPhotos([]));
+    setSelectedActressRegionDraft(
+      actressRegions[selectedActress] ??
+      actressDirectory.find((entry) => entry.name === selectedActress)?.region ??
+      ""
+    );
+  }, [desktopApi, selectedActress, actressPhotos, actressRegions, actressDirectory]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = appState?.themeMode ?? "dark";
+  }, [appState?.themeMode]);
+
+  useEffect(() => {
+    if (!desktopApi) {
+      return;
+    }
+
+    return desktopApi.onGentleUnlockResult(async (result) => {
+      setStatusMessage(result.message);
+      if (!result.ok) {
+        return;
+      }
+
+      const nextState = await desktopApi.getAppState();
+      setAppState(nextState);
+      initFromAppState(nextState);
+      setActivePage("library");
+    });
+  }, [desktopApi, initFromAppState]);
+
+  useEffect(() => {
+    if (!showPinPrompt) {
+      setPinInput("");
+    }
+  }, [showPinPrompt]);
+
   // ── Keyboard shortcuts ───────────────────────────────────────────────────
   useKeyboardShortcuts({
+<<<<<<< HEAD
     onToggleGentle: async () => {
       if (!desktopApi) return;
       const nextState = await desktopApi.toggleGentle();
@@ -303,6 +393,27 @@ export function App() {
           : "Gentle mode disabled."
       );
     },
+=======
+    desktopApi,
+    appState,
+    isScanning,
+    activePageRef,
+    videoRef,
+    playerContainerRef,
+    setActivePage,
+    setContextMenu,
+    setShowScanOptionsPrompt,
+    setPlayerShowSubPanel,
+    setPlayerShowMovieList,
+    setPlayerPlaying,
+    setPlayerMuted,
+    setPlayerVolume,
+    setPlayerRate,
+    setPlayerCurrentTime,
+    navigatePlaylist,
+    handleScanSaved: () => void handleScanSaved(),
+    openScanOptions,
+>>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
   });
 
   // ── Listen for globalShortcut gentle toggle from main process ───────────
@@ -320,9 +431,40 @@ export function App() {
           ? "Gentle mode enabled."
           : "Gentle mode disabled."
       );
+<<<<<<< HEAD
     });
     return cleanup;
   }, [desktopApi]); // eslint-disable-line react-hooks/exhaustive-deps
+=======
+    } catch {
+      setStatusMessage("Desktop shell ready. Choose a media folder and scan it.");
+    }
+
+    // Load all movies pool for actress directory in background
+    try {
+      const allMovies = await desktopApi.listAllMovies();
+      setAllMoviesPool(allMovies);
+    } catch { /* not critical */ }
+
+    // Load cached actress photos
+    try {
+      const photos = await desktopApi.getActressPhotos();
+      setActressPhotos(photos);
+    } catch { /* not critical */ }
+
+    try {
+      const regions = await desktopApi.getActressRegions();
+      setActressRegions(regions);
+    } catch { /* not critical */ }
+
+    // Load player settings
+    try {
+      const ps = await desktopApi.playerGetSettings();
+      player.setPlayerSettings(ps);
+      player.setPlayerVolume(ps.defaultVolume);
+    } catch { /* not critical */ }
+  }
+>>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
 
   if (!desktopApi) {
     return (
@@ -350,7 +492,6 @@ export function App() {
           if (page !== "actresses") setSelectedActress(null);
         }}
         movies={movies}
-        onShowPinPrompt={() => setShowPinPrompt(true)}
         statusMessage={statusMessage}
       />
 
@@ -360,18 +501,8 @@ export function App() {
           onSearchChange={setSearchInput}
           isScanning={isScanning}
           onOpenScanOptions={openScanOptions}
-          onScanSaved={() => void handleScanSaved()}
-          onAddVideoFiles={async () => {
-            if (!desktopApi) return;
-            const result = await desktopApi.addVideoFiles();
-            if (result.added > 0) {
-              await refreshMovies(deferredSearch);
-              setStatusMessage(`Added ${result.added} video file${result.added !== 1 ? "s" : ""} to library.`);
-            } else if (result.skipped > 0) {
-              setStatusMessage(`No new files added — ${result.skipped} file${result.skipped !== 1 ? "s were" : " was"} already in the library.`);
-            }
-          }}
           onCancelScan={() => void desktopApi?.cancelScan()}
+          gentleUnlocked={appState?.gentleUnlocked ?? false}
           scanProgress={scanProgress}
           scanStageLabel={scanStageLabel}
           lastScanSummaryInvalidFiles={lastScanSummary?.invalidFiles ?? []}
@@ -379,7 +510,11 @@ export function App() {
         />
 
         {activePage === "home" && (
-          <HomePage movies={movies} appState={appState} />
+          <HomePage
+            movies={movies}
+            appState={appState}
+            lastScanSummary={lastScanSummary}
+          />
         )}
 
         {activePage === "library" && (
@@ -413,6 +548,7 @@ export function App() {
             movies={movies}
             setSelectedMovieId={setSelectedMovieId}
             setActivePage={setActivePage}
+            onSubtitleGenerated={() => refreshMovies()}
           />
         )}
 
@@ -422,6 +558,7 @@ export function App() {
             selectedActress={selectedActress}
             setSelectedActress={setSelectedActress}
             actressGridCols={actressGridCols}
+<<<<<<< HEAD
             changeActressGridCols={changeActressGridCols}
             actressModeFilter={actressModeFilter}
             setActressModeFilter={setActressModeFilter}
@@ -433,12 +570,65 @@ export function App() {
             allMoviesPool={allMoviesPool}
             movies={movies}
             selectedMovieId={selectedMovieId}
+=======
+          changeActressGridCols={changeActressGridCols}
+          actressModeFilter={actressModeFilter}
+          setActressModeFilter={setActressModeFilter}
+          actressSortMode={actressSortMode}
+          setActressSortMode={setActressSortMode}
+          isRefreshingActressPhotos={isRefreshingActressPhotos}
+          setIsRefreshingActressPhotos={setIsRefreshingActressPhotos}
+          actressPhotos={actressPhotos}
+          setActressPhotos={setActressPhotos}
+          allMoviesPool={allMoviesPool}
+          movies={movies}
+          selectedMovieId={selectedMovieId}
+>>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
             setSelectedMovieId={setSelectedMovieId}
             setActivePage={setActivePage}
             setContextMenu={setContextMenu}
-            onRefreshActressPhotos={handleRefreshActressPhotos}
-          />
-        )}
+          setActressContextMenu={setActressContextMenu}
+          selectedActressPhotos={selectedActressPhotos}
+          selectedActressRegion={selectedActressRegionDraft}
+          setSelectedActressRegion={setSelectedActressRegionDraft}
+          onAddActressPhoto={async (name) => {
+            if (!desktopApi) return;
+            const updated = await desktopApi.actressSetPhoto(name);
+            setActressPhotos(updated);
+            if (selectedActress === name) {
+              const photos = await desktopApi.actressListPhotos(name);
+              setSelectedActressPhotos(photos);
+            }
+          }}
+          onRemoveActressPhoto={async (name, photoUrl) => {
+            if (!desktopApi) return;
+            const updated = await desktopApi.actressRemovePhoto(name, photoUrl);
+            setActressPhotos(updated);
+            if (selectedActress === name) {
+              const photos = await desktopApi.actressListPhotos(name);
+              setSelectedActressPhotos(photos);
+            }
+          }}
+          onSetPrimaryActressPhoto={async (name, photoUrl) => {
+            if (!desktopApi) return;
+            const updated = await desktopApi.actressSetPrimaryPhoto(name, photoUrl);
+            setActressPhotos(updated);
+            if (selectedActress === name) {
+              const photos = await desktopApi.actressListPhotos(name);
+              setSelectedActressPhotos(photos);
+            }
+          }}
+          onSaveActressRegion={async (name, region) => {
+            if (!desktopApi) return;
+            const updated = await desktopApi.actressSetRegion(name, region);
+            setActressRegions(updated);
+            if (selectedActress === name) {
+              setSelectedActressRegionDraft(updated[name] ?? region);
+            }
+          }}
+          onRefreshActressPhotos={handleRefreshActressPhotos}
+        />
+      )}
 
         {activePage === "player" && (
           <PlayerPage
@@ -490,7 +680,13 @@ export function App() {
             applySubtitle={applySubtitle}
             handleSearchSubtitles={handleSearchSubtitles}
             handleDownloadSubtitle={handleDownloadSubtitle}
+<<<<<<< HEAD
             convertMovieToMp4={convertMovieToMp4}
+=======
+            pendingRestorePositionRef={pendingRestorePositionRef}
+            handlePlaybackTimeUpdate={handlePlaybackTimeUpdate}
+            handlePlaybackEnded={handlePlaybackEnded}
+>>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
             playerSaveSettings={async (s) => { await desktopApi?.playerSaveSettings(s); }}
             playerDownloadSubtitleFile={async (url) => desktopApi?.playerDownloadSubtitle(url) ?? null}
             playerOpenFile={async (filePath) => { await desktopApi?.openFile(filePath); }}
@@ -507,6 +703,9 @@ export function App() {
             onBackfillPosters={handleBackfillPosters}
             organizationDraft={organizationDraft}
             setOrganizationDraft={setOrganizationDraft}
+            themeModeDraft={themeModeDraft}
+            setThemeModeDraft={setThemeModeDraft}
+            onSaveThemeMode={handleSaveThemeMode}
             organizationPreview={organizationPreview}
             onSaveOrganizationSettings={handleSaveOrganizationSettings}
             applyOrganizationPreset={applyOrganizationPreset}
@@ -531,6 +730,7 @@ export function App() {
           pendingScanMode={pendingScanMode}
           organizationDraft={organizationDraft}
           scanOptionsDraft={scanOptionsDraft}
+          scanSourceMode={scanSourceMode}
           onChangeScanOption={(key, value) => {
             setScanOptionsDraft((current) => {
               const next = { ...current, [key]: value };
@@ -540,17 +740,9 @@ export function App() {
               return next;
             });
           }}
+          onChangeScanSource={setScanSourceMode}
           onConfirm={() => void handleConfirmScanOptions()}
           onClose={() => setShowScanOptionsPrompt(false)}
-        />
-      )}
-
-      {showPinPrompt && (
-        <PinPromptDialog
-          pinInput={pinInput}
-          onPinChange={setPinInput}
-          onUnlock={() => void handleUnlock()}
-          onClose={() => setShowPinPrompt(false)}
         />
       )}
 
@@ -590,6 +782,40 @@ export function App() {
         />
       )}
 
+      {actressContextMenu && (
+        <ActressContextMenu
+          menu={actressContextMenu}
+          onClose={() => setActressContextMenu(null)}
+          onAddPhoto={async () => {
+            if (!desktopApi) return;
+            const updated = await desktopApi.actressSetPhoto(actressContextMenu.name);
+            setActressPhotos(updated);
+            const photos = await desktopApi.actressListPhotos(actressContextMenu.name);
+            setSelectedActressPhotos(photos);
+            setActressContextMenu(null);
+          }}
+          onSetPhoto={async () => {
+            if (!desktopApi) return;
+            const updated = await desktopApi.actressSetPhoto(actressContextMenu.name);
+            setActressPhotos(updated);
+            const photos = await desktopApi.actressListPhotos(actressContextMenu.name);
+            setSelectedActressPhotos(photos);
+            setActressContextMenu(null);
+          }}
+          onRemovePhoto={async () => {
+            if (!desktopApi) return;
+            const updated = await desktopApi.actressRemovePhoto(actressContextMenu.name);
+            setActressPhotos(updated);
+            setSelectedActressPhotos([]);
+            setActressContextMenu(null);
+          }}
+          onViewTitles={() => {
+            setSelectedActress(actressContextMenu.name);
+            setActressContextMenu(null);
+          }}
+        />
+      )}
+
       {/* Floating scan progress bar — bottom-left corner */}
       {scanProgress && (
         <ScanToast
@@ -599,6 +825,27 @@ export function App() {
           scanStageLabel={scanStageLabel}
           onCancel={() => void desktopApi?.cancelScan()}
           onDismiss={() => setScanProgress(null)}
+        />
+      )}
+
+      {showPinPrompt && desktopApi && !appState?.gentleUnlocked && (
+        <PinPromptDialog
+          pinInput={pinInput}
+          onPinChange={setPinInput}
+          onUnlock={async () => {
+            const result = await desktopApi.verifyGentlePin(pinInput.trim());
+            setStatusMessage(result.message);
+            if (!result.ok) {
+              return;
+            }
+
+            const nextState = await desktopApi.getAppState();
+            setAppState(nextState);
+            initFromAppState(nextState);
+            setActivePage("library");
+            setShowPinPrompt(false);
+          }}
+          onClose={() => setShowPinPrompt(false)}
         />
       )}
 

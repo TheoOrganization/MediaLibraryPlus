@@ -14,14 +14,20 @@ interface UsePlayerOptions {
   movies: MovieRecord[];
   /** Full movie pool for actress directory — preferred playlist source */
   allMoviesPool: MovieRecord[];
+  onSubtitleInstalled?: () => Promise<void> | void;
 }
 
-export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOptions) {
+export function usePlayer({ desktopApi, movies, allMoviesPool, onSubtitleInstalled }: UsePlayerOptions) {
   // ── Refs ──────────────────────────────────────────────────────────────────
   const videoRef = useRef<HTMLVideoElement>(null);
   const playerContainerRef = useRef<HTMLDivElement>(null);
   const playerConfigRef = useRef<HTMLDivElement>(null);
   const positionMemoryRef = useRef<Map<string, number>>(new Map());
+  const pendingRestorePositionRef = useRef<number | null>(null);
+  const lastCheckpointSaveRef = useRef<{ movieId: string | null; positionSeconds: number }>({
+    movieId: null,
+    positionSeconds: 0,
+  });
 
   // Stable refs to latest values — used inside event-listener closures
   const playerMovieIdRef = useRef<string | null>(null);
@@ -31,12 +37,35 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
     subtitleColor: "#ffffff",
     autoPlayNext: false,
     rememberPosition: true,
+<<<<<<< HEAD
     seekDuration: 10,
+=======
+    videoFilterPreset: "none",
+    videoFilterStrength: 50,
+>>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
   });
   const moviesRef = useRef<MovieRecord[]>(movies);
   moviesRef.current = movies;
   const allMoviesPoolRef = useRef<MovieRecord[]>(allMoviesPool);
   allMoviesPoolRef.current = allMoviesPool;
+  const libraryRootsRef = useRef<string[]>([]);
+
+  // Fetch app state to learn configured library roots (used to identify "imported" files)
+  useEffect(() => {
+    if (!desktopApi) return;
+    void desktopApi.getAppState().then((state) => {
+      const roots: string[] = [];
+      if (state?.roots) {
+        for (const mode of ["normal", "gentle"] as const) {
+          const arr = state.roots[mode] ?? [];
+          for (const r of arr) roots.push(r.replace(/\\/g, "/").toLowerCase());
+        }
+      }
+      libraryRootsRef.current = roots.map((r) => (r.endsWith("/") ? r : r + "/"));
+    }).catch(() => {
+      libraryRootsRef.current = [];
+    });
+  }, [desktopApi]);
 
   // ── State ─────────────────────────────────────────────────────────────────
   const [playerMovieId, setPlayerMovieId] = useState<string | null>(null);
@@ -63,7 +92,12 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
     subtitleColor: "#ffffff",
     autoPlayNext: false,
     rememberPosition: true,
+<<<<<<< HEAD
     seekDuration: 10,
+=======
+    videoFilterPreset: "none",
+    videoFilterStrength: 50,
+>>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
   });
   const [playerShowMovieList, setPlayerShowMovieList] = useState(false);
   const [playerHoveredMovieId, setPlayerHoveredMovieId] = useState<string | null>(null);
@@ -147,12 +181,61 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
     setPlayerSubTrackUrl(url);
   }
 
+  async function persistPlaybackCheckpoint(movieId: string, positionSeconds: number): Promise<void> {
+    if (!desktopApi) return;
+
+    if (!playerSettingsRef.current.rememberPosition || positionSeconds <= 5) {
+      positionMemoryRef.current.delete(movieId);
+      pendingRestorePositionRef.current = null;
+      lastCheckpointSaveRef.current = { movieId, positionSeconds: 0 };
+      try {
+        await desktopApi.playerClearPlaybackCheckpoint(movieId);
+      } catch { /* ignore */ }
+      return;
+    }
+
+    positionMemoryRef.current.set(movieId, positionSeconds);
+    lastCheckpointSaveRef.current = { movieId, positionSeconds };
+    try {
+      await desktopApi.playerSavePlaybackCheckpoint(movieId, positionSeconds);
+    } catch { /* ignore */ }
+  }
+
+  async function handlePlaybackTimeUpdate(positionSeconds: number): Promise<void> {
+    const movieId = playerMovieIdRef.current;
+    if (!movieId || !playerSettingsRef.current.rememberPosition) {
+      return;
+    }
+
+    const roundedPosition = Math.floor(positionSeconds);
+    const lastSaved = lastCheckpointSaveRef.current;
+    if (lastSaved.movieId === movieId && Math.abs(roundedPosition - lastSaved.positionSeconds) < 5) {
+      return;
+    }
+
+    await persistPlaybackCheckpoint(movieId, roundedPosition);
+  }
+
+  async function handlePlaybackEnded(): Promise<void> {
+    const movieId = playerMovieIdRef.current;
+    if (!movieId || !desktopApi) {
+      return;
+    }
+
+    positionMemoryRef.current.delete(movieId);
+    pendingRestorePositionRef.current = null;
+    lastCheckpointSaveRef.current = { movieId, positionSeconds: 0 };
+    try {
+      await desktopApi.playerClearPlaybackCheckpoint(movieId);
+    } catch { /* ignore */ }
+  }
+
   async function loadMovieIntoPlayer(movie: MovieRecord): Promise<void> {
     if (!desktopApi) return;
     // Save current position before switching movies
     if (playerMovieIdRef.current && playerSettingsRef.current.rememberPosition && videoRef.current) {
       const t = videoRef.current.currentTime;
-      if (t > 5) positionMemoryRef.current.set(playerMovieIdRef.current, t);
+      await persistPlaybackCheckpoint(playerMovieIdRef.current, t);
     }
     setPlayerMovieId(movie.id);
     setPlayerSubTrackUrl(null);
@@ -165,7 +248,27 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
     setPlayerCurrentTime(0);
     setPlayerDuration(0);
     setPlayerPlaying(false);
+<<<<<<< HEAD
     const fileUrl = await desktopApi.playerGetFileUrl(movie.sourcePath, movie.folderPath);
+=======
+    lastCheckpointSaveRef.current = { movieId: movie.id, positionSeconds: 0 };
+    const inMemoryPosition = positionMemoryRef.current.get(movie.id);
+    if (playerSettingsRef.current.rememberPosition && typeof inMemoryPosition === "number" && inMemoryPosition > 5) {
+      pendingRestorePositionRef.current = inMemoryPosition;
+    } else if (playerSettingsRef.current.rememberPosition) {
+      try {
+        const checkpoint = await desktopApi.playerGetPlaybackCheckpoint(movie.id);
+        pendingRestorePositionRef.current = checkpoint && checkpoint.positionSeconds > 5
+          ? checkpoint.positionSeconds
+          : null;
+      } catch {
+        pendingRestorePositionRef.current = null;
+      }
+    } else {
+      pendingRestorePositionRef.current = null;
+    }
+    const fileUrl = await desktopApi.playerGetFileUrl(movie.sourcePath);
+>>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
     setPlayerFileUrl(fileUrl);
     // Auto-load first local subtitle if available
     if (movie.subtitles.length > 0) {
@@ -186,7 +289,17 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
     try {
       const content = await desktopApi.playerDownloadSubtitle(sub.downloadUrl);
       if (content) {
+        const currentMovie =
+          allMoviesPoolRef.current.find((movie) => movie.id === playerMovieIdRef.current) ??
+          moviesRef.current.find((movie) => movie.id === playerMovieIdRef.current) ??
+          null;
+        const installedPath = currentMovie
+          ? await desktopApi.playerInstallSubtitle(currentMovie.id, sub.languageCode || "und", content)
+          : null;
         applySubtitle(content, sub.languageCode || "und");
+        if (installedPath && currentMovie) {
+          await onSubtitleInstalled?.();
+        }
         setPlayerShowSubPanel(false);
       }
     } catch { /* ignore */ }
@@ -204,13 +317,18 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
       const filtered =
         playerSubTargetLang === "all"
           ? all
+<<<<<<< HEAD
           : all.filter((s) => matchesTargetLanguage(s, playerSubTargetLang));
+=======
+          : all.filter((subtitle) => matchesTargetLanguage(subtitle));
+>>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
       setPlayerSubtitles(filtered.sort((left, right) => right.downloads - left.downloads || left.title.localeCompare(right.title)));
     } catch { /* ignore */ }
     setPlayerSubHasSearched(true);
     setPlayerSubSearching(false);
   }
 
+<<<<<<< HEAD
   async function convertMovieToMp4(movie: MovieRecord): Promise<boolean> {
     if (!desktopApi) return false;
     setPlayerPlaybackError(null);
@@ -234,12 +352,19 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
     const code = subtitle.languageCode.toLowerCase();
     const language = subtitle.language.toLowerCase();
     const target = targetLang.toLowerCase();
+=======
+  function matchesTargetLanguage(subtitle: OnlineSubtitleResult): boolean {
+    const language = subtitle.language.toLowerCase();
+    const code = subtitle.languageCode.toLowerCase();
+    const target = playerSubTargetLang.toLowerCase();
+>>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
 
     if (target === "all") {
       return true;
     }
 
     if (target === "zh-hans") {
+<<<<<<< HEAD
       return code === "zh-hans" || code === "zh" || code === "zh-cn" || code === "zh-sg" || language.includes("simplified");
     }
 
@@ -249,6 +374,17 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
 
     if (target === "zh") {
       return code.startsWith("zh") || language.includes("chinese");
+=======
+      return code === "zh" || language.includes("simplified") || language.includes("chinese simplified");
+    }
+
+    if (target === "zh-hant") {
+      return code === "zh" || language.includes("traditional") || language.includes("chinese traditional");
+    }
+
+    if (target === "zh") {
+      return code === "zh" || language.includes("chinese");
+>>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
     }
 
     return (
@@ -261,7 +397,21 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
 
   /** Navigate to next/previous movie in the playlist */
   function navigatePlaylist(direction: 1 | -1): void {
-    const pool = allMoviesPoolRef.current.length > 0 ? allMoviesPoolRef.current : moviesRef.current;
+    // Prefer explicit all-movies pool when provided. Otherwise, only include movies that
+    // are imported into configured library roots (moved/renamed into library folders).
+    const fallbackPool = ((): MovieRecord[] => {
+      const roots = libraryRootsRef.current;
+      if (roots.length === 0) return moviesRef.current;
+      return moviesRef.current.filter((m) => {
+        try {
+          const sp = (m.sourcePath ?? "").replace(/\\/g, "/").toLowerCase();
+          return roots.some((root) => sp.startsWith(root));
+        } catch {
+          return false;
+        }
+      });
+    })();
+    const pool = allMoviesPoolRef.current.length > 0 ? allMoviesPoolRef.current : fallbackPool;
     const idx = pool.findIndex((m) => m.id === playerMovieIdRef.current);
     if (direction === 1 && idx >= 0 && idx < pool.length - 1) {
       void loadMovieIntoPlayer(pool[idx + 1]);
@@ -277,6 +427,7 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
     playerConfigRef,
     playerMovieIdRef,
     positionMemoryRef,
+    pendingRestorePositionRef,
     // State
     playerMovieId, setPlayerMovieId,
     playerFileUrl, setPlayerFileUrl,
@@ -304,7 +455,12 @@ export function usePlayer({ desktopApi, movies, allMoviesPool }: UsePlayerOption
     playerIsFullscreen,
     // Functions
     loadMovieIntoPlayer,
+<<<<<<< HEAD
     convertMovieToMp4,
+=======
+    handlePlaybackTimeUpdate,
+    handlePlaybackEnded,
+>>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
     applySubtitle,
     handleDownloadSubtitle,
     handleSearchSubtitles,

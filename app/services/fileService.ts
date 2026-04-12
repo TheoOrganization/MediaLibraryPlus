@@ -1,9 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { DatabaseClient } from "../database/database";
-import {
-  fetchOnlineMovieMetadataByVideoId
-} from "./metadataService";
+import { resolveOnlineMovieMetadata } from "./metadataService";
 import {
   buildTargetSubtitlePath,
   buildTargetVideoPath,
@@ -17,6 +15,14 @@ import type {
 } from "../shared/contracts";
 import { extractVideoId } from "../shared/videoId";
 
+function normalizeRootList(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return typeof value === "string" && value.trim() ? [value.trim()] : [];
+  }
+
+  return value.filter((root): root is string => typeof root === "string" && root.trim().length > 0);
+}
+
 export async function moveMovieToMode(
   database: DatabaseClient,
   movieId: string,
@@ -29,7 +35,7 @@ export async function moveMovieToMode(
 
   const roots = database.getRoots();
   const organizationSettings = database.getOrganizationSettings();
-  const targetRoot = roots[targetMode][0];
+  const targetRoot = normalizeRootList(roots[targetMode])[0];
   if (!targetRoot) {
     throw new Error(
       `No ${targetMode} library root is configured yet. Add one in the Library page first.`
@@ -39,10 +45,15 @@ export async function moveMovieToMode(
   const resolvedVideoId =
     movie.videoId ??
     extractVideoId(path.basename(movie.sourcePath, path.extname(movie.sourcePath)));
-  const onlineMetadata =
-    targetMode === "gentle" && resolvedVideoId
-      ? await fetchOnlineMovieMetadataByVideoId(resolvedVideoId).catch(() => null)
-      : null;
+  const onlineMetadata = await resolveOnlineMovieMetadata(
+    {
+      title: movie.title,
+      year: movie.year,
+      videoId: resolvedVideoId,
+      sourcePath: movie.sourcePath
+    },
+    database.getMetadataSettings()
+  ).catch(() => null);
   const actresses =
     onlineMetadata?.actresses.length ? onlineMetadata.actresses : movie.actresses;
   const targetDirectory = await ensureLibraryTargetDirectory(targetRoot, {
@@ -107,19 +118,17 @@ export async function moveMovieToMode(
     });
   }
 
-  if (targetMode === "gentle") {
-    await writeMovieNfo({
-      directory: targetDirectory,
-      libraryMode: targetMode,
-      title: movie.title,
-      year: movie.year,
-      videoId: resolvedVideoId,
-      actresses,
-      modelName: onlineMetadata?.modelName ?? null,
-      sourcePath: targetVideoPath,
-      organizationSettings
-    });
-  }
+  await writeMovieNfo({
+    directory: targetDirectory,
+    libraryMode: targetMode,
+    title: movie.title,
+    year: movie.year,
+    videoId: resolvedVideoId,
+    actresses,
+    modelName: onlineMetadata?.modelName ?? null,
+    sourcePath: targetVideoPath,
+    organizationSettings
+  });
 
   database.upsertMovie({
     id: movie.id,
@@ -167,13 +176,28 @@ async function ensureUniquePath(initialPath: string): Promise<string> {
 /** Robust file move for Windows + cross-device scenarios.
  *  Handles: EXDEV (cross-drive), EPERM/EACCES (read-only attr / ACL),
  *  EBUSY (file locked — retries up to 5× with 300 ms back-off). */
-async function moveFile(sourcePath: string, targetPath: string): Promise<void> {
+export async function moveFile(sourcePath: string, targetPath: string): Promise<void> {
   const RETRIES = 5;
   const RETRY_DELAY_MS = 300;
+  const isWindows = process.platform === "win32";
 
+  function toExtended(p: string) {
+    if (!isWindows) return p;
+    // absolute path with backslashes
+    const abs = path.resolve(p);
+    if (abs.startsWith("\\\\?\\")) return abs;
+    if (abs.startsWith("\\\\")) {
+      // UNC path: convert \\server\share to \\?\UNC\server\share
+      return `\\\\?\\UNC\\${abs.slice(2).replace(/\\/g, "\\")}`;
+    }
+    return `\\\\?\\${abs}`;
+  }
   for (let attempt = 1; attempt <= RETRIES; attempt++) {
-    try {
-      await fs.rename(sourcePath, targetPath);
+      try {
+      // Attempt using extended paths on Windows to resolve long-path issues
+      const src = isWindows ? toExtended(sourcePath) : sourcePath;
+      const dst = isWindows ? toExtended(targetPath) : targetPath;
+      await fs.rename(src, dst);
       return;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
@@ -184,9 +208,11 @@ async function moveFile(sourcePath: string, targetPath: string): Promise<void> {
       }
 
       if (code === "EXDEV" || code === "EPERM" || code === "EACCES") {
-        await fs.copyFile(sourcePath, targetPath);
-        await fs.chmod(sourcePath, 0o666).catch(() => undefined);
-        await fs.unlink(sourcePath);
+        const src = isWindows ? toExtended(sourcePath) : sourcePath;
+        const dst = isWindows ? toExtended(targetPath) : targetPath;
+        await fs.copyFile(src, dst);
+        await fs.chmod(src, 0o666).catch(() => undefined);
+        await fs.unlink(src);
         return;
       }
 

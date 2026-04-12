@@ -15,6 +15,24 @@ export interface SubtitleRecord {
   path: string;
 }
 
+export type SubtitleGenerationLanguage = "auto" | "ja" | "zh";
+export type SubtitleGenerationModel = "small" | "medium" | "large-v3";
+export type SubtitleGenerationOutputMode = "library-default" | "output-srt";
+
+export interface SubtitleGenerationOptions {
+  language: SubtitleGenerationLanguage;
+  model: SubtitleGenerationModel;
+  outputMode: SubtitleGenerationOutputMode;
+}
+
+export interface SubtitleGenerationResult {
+  ok: boolean;
+  message: string;
+  subtitlePath: string | null;
+  detectedLanguage: string | null;
+  setupRequired: boolean;
+}
+
 export interface OnlineSubtitleResult {
   id: string;
   title: string;
@@ -30,7 +48,18 @@ export interface PlayerSettings {
   subtitleColor: string;
   autoPlayNext: boolean;
   rememberPosition: boolean;
+<<<<<<< HEAD
   seekDuration: number;
+=======
+  videoFilterPreset: "none" | "vivid" | "warm" | "cool" | "mono" | "sepia";
+  videoFilterStrength: number;
+}
+
+export interface PlaybackCheckpoint {
+  movieId: string;
+  positionSeconds: number;
+  updatedAt: string;
+>>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
 }
 
 export interface MovieRecord {
@@ -72,11 +101,13 @@ export interface AppShellState {
   version: string;
   platform: string;
   gentleUnlocked: boolean;
+  themeMode: "dark" | "light";
   roots: LibraryRoots;
   subtitleDirs: string[];
   starterPinHint: string;
   metadataSettings: MetadataSettings;
   organizationSettings: OrganizationSettings;
+  scanHistory: ScanHistoryEntry[];
 }
 
 export interface ScanRejectedFile {
@@ -111,10 +142,16 @@ export interface ScanSummary {
   imported: number;
   skipped: number;
   errors: string[];
+  subtitleSearchLogs: string[];
   invalidFiles: ScanRejectedFile[];
   duplicateGroups: DuplicateGroup[];
   scannedRoots: LibraryRoots;
   cancelled: boolean;
+}
+
+export interface ScanHistoryEntry {
+  createdAt: string;
+  summary: ScanSummary;
 }
 
 export type ScanStage =
@@ -143,7 +180,15 @@ export interface MetadataSettings {
   language: string;
   region: string;
   autoFetchWebPosters: boolean;
+  tmdbNonCommercialUse: boolean;
+  sourceProfile: MetadataSourceProfile;
 }
+
+export type MetadataSourceProfile =
+  | "auto"
+  | "adult-first"
+  | "mainstream-first"
+  | "local-only";
 
 export interface OrganizationSettings {
   normalPathTemplate: string;
@@ -152,6 +197,24 @@ export interface OrganizationSettings {
   normalLibraryPath: string;
   gentleLibraryPath: string;
 }
+
+export type SubtitleLanguagePreference =
+  | "en"
+  | "ja"
+  | "zh-hans"
+  | "zh-hant"
+  | "zh"
+  | "ko"
+  | "fr"
+  | "es"
+  | "de"
+  | "pt"
+  | "th"
+  | "vi"
+  | "id"
+  | "ar"
+  | "ru"
+  | "it";
 
 export interface ScanAutomationOptions {
   importOnlyCompleteVideos: boolean;
@@ -163,6 +226,8 @@ export interface ScanAutomationOptions {
   resolveLongPath: boolean;
   autoConvertToMp4: boolean;
   autoMatchSubtitle: boolean;
+  autoDownloadSubtitleFromSubtitleCat: boolean;
+  preferredSubtitleLanguage: SubtitleLanguagePreference;
   addToNormalModeLibrary: boolean;
   addToGentleModeLibrary: boolean;
 }

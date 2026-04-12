@@ -1,7 +1,8 @@
+import { memo } from "react";
 import type { MovieRecord } from "../../../shared/contracts";
 import { getPosterFallbackBackground } from "../utils";
 
-export function PosterVisual(props: {
+export const PosterVisual = memo(function PosterVisual(props: {
   movie: MovieRecord;
   compact?: boolean;
   detail?: boolean;
@@ -34,4 +35,4 @@ export function PosterVisual(props: {
       <div className="poster-shade" />
     </div>
   );
-}
+});

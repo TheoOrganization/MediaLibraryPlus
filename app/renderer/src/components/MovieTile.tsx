@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { MovieRecord } from "../../../shared/contracts";
 import { PosterVisual } from "./PosterVisual";
 
@@ -12,7 +13,7 @@ interface MovieTileProps {
   separator?: "dash" | "dot";
 }
 
-export function MovieTile({
+function MovieTileComponent({
   movie,
   isActive,
   isSelected = false,
@@ -48,6 +49,11 @@ export function MovieTile({
       )}
       <button className="tile-body" onClick={onClick} type="button">
         <PosterVisual movie={movie} />
+        {movie.subtitles.length > 0 && (
+          <span className="subtitle-watermark" title={`${movie.subtitles.length} subtitle file${movie.subtitles.length === 1 ? "" : "s"} detected`}>
+            SRT
+          </span>
+        )}
         <div className="poster-content">
           <span className="mode-pill">{movie.libraryMode}</span>
           <strong>{movie.title}</strong>
@@ -62,3 +68,20 @@ export function MovieTile({
     </article>
   );
 }
+
+export const MovieTile = memo(MovieTileComponent, (prev, next) => {
+  return (
+    prev.movie.id === next.movie.id &&
+    prev.movie.title === next.movie.title &&
+    prev.movie.posterUrl === next.movie.posterUrl &&
+    prev.movie.year === next.movie.year &&
+    prev.movie.resolution === next.movie.resolution &&
+    prev.movie.libraryMode === next.movie.libraryMode &&
+    prev.movie.sourcePath === next.movie.sourcePath &&
+    prev.movie.subtitles.length === next.movie.subtitles.length &&
+    prev.isActive === next.isActive &&
+    prev.isSelected === next.isSelected &&
+    prev.showCheckbox === next.showCheckbox &&
+    prev.separator === next.separator
+  );
+});

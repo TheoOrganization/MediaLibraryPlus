@@ -1,12 +1,9 @@
 import path from "node:path";
-<<<<<<< HEAD
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, protocol, shell } from "electron";
-=======
-import fs from "node:fs/promises";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
 import { spawn } from "node:child_process";
-import { app, BrowserWindow, dialog, ipcMain, shell, globalShortcut } from "electron";
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
+import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from "electron";
 import { DatabaseClient } from "../database/database";
 import { moveMovieToMode } from "../services/fileService";
 import { buildTargetSubtitlePath } from "../services/libraryLayout";
@@ -27,7 +24,11 @@ import type {
   ScanMode,
   ScanProgress,
   ScanSummary,
+  SubtitleModelAvailability,
+  SubtitleModelDownloadProgress,
+  SubtitleModelDownloadResult,
   SubtitleGenerationOptions,
+  SubtitleGenerationPreview,
   SubtitleGenerationResult
 } from "../shared/contracts";
 
@@ -35,9 +36,7 @@ let mainWindow: BrowserWindow | null = null;
 let database: DatabaseClient;
 let gentleUnlocked = false;
 let activeScanToken: CancelToken | null = null;
-// Track the currently registered gentle shortcut
-let registeredGentleShortcut: string | null = null;
-let lastGentleToggleAt = 0;
+const activeSubtitleModelDownloads = new Map<SubtitleGenerationOptions["model"], Promise<SubtitleModelDownloadResult>>();
 
 function broadcastGentleState(message: string): void {
   mainWindow?.show();
@@ -69,6 +68,10 @@ protocol.registerSchemesAsPrivileged([{
   }
 }]);
 
+function resolveAppIconPath(): string {
+  return path.join(app.getAppPath(), "resources", "icon.png");
+}
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1480,
@@ -76,6 +79,7 @@ function createWindow(): void {
     minWidth: 1180,
     minHeight: 760,
     title: "MLA+",
+    icon: resolveAppIconPath(),
     backgroundColor: "#0f1217",
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -104,31 +108,6 @@ function createWindow(): void {
     // eslint-disable-next-line no-console
     console.error(`[renderer:CRASH] Reason=${details.reason} exitCode=${details.exitCode}`);
   });
-
-  // Register gentle mode unlock shortcut after window is ready
-  mainWindow.once("ready-to-show", () => {
-    registerGentleUnlockShortcut();
-  });
-}
-function registerGentleUnlockShortcut() {
-  if (!mainWindow) return;
-  // Unregister previous shortcut if any
-  if (registeredGentleShortcut) {
-    globalShortcut.unregister(registeredGentleShortcut);
-    registeredGentleShortcut = null;
-  }
-  const shortcut = database.getGentleShortcut().trim() || "Ctrl+Alt+D";
-  if (shortcut && shortcut.length > 0) {
-    const ok = globalShortcut.register(shortcut, async () => {
-      const now = Date.now();
-      if (now - lastGentleToggleAt < 350) {
-        return;
-      }
-      lastGentleToggleAt = now;
-      toggleGentleUnlocked("shortcut");
-    });
-    if (ok) registeredGentleShortcut = shortcut;
-  }
 }
 
 function buildShellState(): AppShellState {
@@ -224,25 +203,258 @@ function resolveSubGenScriptPath(): string {
   return path.join(app.getAppPath(), "resources", "subgen", "generate_subtitles.py");
 }
 
-function buildSubGenSetupMessage(detail?: string): string {
-  const suffix = detail ? ` ${detail}` : "";
-  return `Sub-Gen needs a working Python install plus faster-whisper. Install the packages from resources/subgen/requirements.txt, then try again.${suffix}`;
+function resolveSubGenModelsRoot(): string {
+  return path.join(app.getPath("userData"), "subgen-models");
 }
 
-async function runSubtitleGeneration(movie: MovieRecord, options: SubtitleGenerationOptions): Promise<SubtitleGenerationResult> {
-  const scriptPath = resolveSubGenScriptPath();
+function buildSubGenSetupMessage(detail?: string): string {
+  const suffix = detail ? ` ${detail}` : "";
+  return `Sub-Gen needs a working Python install plus faster-whisper and huggingface_hub. Install the packages from resources/subgen/requirements.txt, then try again.${suffix}`;
+}
+
+function emitSubtitleModelDownloadProgress(progress: SubtitleModelDownloadProgress): void {
+  mainWindow?.webContents.send("subtitle:modelDownloadProgress", progress);
+}
+
+function isSubtitleSetupRequiredMessage(output: string): boolean {
+  const lowered = output.toLowerCase();
+  return lowered.includes("no module named") || lowered.includes("python was not found") || lowered.includes("not recognized");
+}
+
+function parseSubtitleScriptPayload(line: string): { event?: string; progress?: SubtitleModelDownloadProgress; result?: unknown } | null {
+  const trimmed = line.trim();
+  if (!trimmed) {
+    return null;
+  }
+
   try {
-    await fs.access(scriptPath);
+    return JSON.parse(trimmed) as { event?: string; progress?: SubtitleModelDownloadProgress; result?: unknown };
+  } catch {
+    return null;
+  }
+}
+
+function extractSubtitleScriptResult<T>(stdout: string): T | null {
+  const lines = stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const payload = parseSubtitleScriptPayload(lines[index]);
+    if (!payload) {
+      continue;
+    }
+
+    if (payload.event === "result") {
+      return (payload.result as T) ?? null;
+    }
+
+    return payload as T;
+  }
+
+  return null;
+}
+
+async function getSubtitleModelAvailability(model: SubtitleGenerationOptions["model"]): Promise<SubtitleModelAvailability> {
+  const scriptPath = resolveSubGenScriptPath();
+  const modelsRoot = resolveSubGenModelsRoot();
+  try {
+    await fsp.access(scriptPath);
   } catch {
     return {
-      ok: false,
-      message: buildSubGenSetupMessage("The generator script was not found."),
-      subtitlePath: null,
-      detectedLanguage: null,
-      setupRequired: true
+      model,
+      available: false,
+      modelPath: null,
+      message: buildSubGenSetupMessage("The generator script was not found.")
     };
   }
 
+  return new Promise<SubtitleModelAvailability>((resolve) => {
+    const child = spawn("python", [scriptPath, "check-model", "--model", model, "--models-root", modelsRoot], {
+      cwd: app.getAppPath(),
+      windowsHide: true
+    });
+    let stdout = "";
+    let stderr = "";
+
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk.toString();
+    });
+    child.on("error", (error) => {
+      resolve({
+        model,
+        available: false,
+        modelPath: null,
+        message: buildSubGenSetupMessage(error.message)
+      });
+    });
+    child.on("close", () => {
+      const result = extractSubtitleScriptResult<SubtitleModelAvailability>(stdout);
+      if (result) {
+        resolve(result);
+        return;
+      }
+
+      resolve({
+        model,
+        available: false,
+        modelPath: null,
+        message: stderr.trim() || "Unable to check the selected Whisper model."
+      });
+    });
+  });
+}
+
+async function downloadSubtitleModel(model: SubtitleGenerationOptions["model"]): Promise<SubtitleModelDownloadResult> {
+  const activeDownload = activeSubtitleModelDownloads.get(model);
+  if (activeDownload) {
+    return activeDownload;
+  }
+
+  const downloadPromise = (async (): Promise<SubtitleModelDownloadResult> => {
+    const scriptPath = resolveSubGenScriptPath();
+    const modelsRoot = resolveSubGenModelsRoot();
+    try {
+      await fsp.access(scriptPath);
+    } catch {
+      return {
+        ok: false,
+        model,
+        available: false,
+        modelPath: null,
+        message: buildSubGenSetupMessage("The generator script was not found."),
+        setupRequired: true
+      };
+    }
+
+    return new Promise<SubtitleModelDownloadResult>((resolve) => {
+      const child = spawn("python", [scriptPath, "download-model", "--model", model, "--models-root", modelsRoot], {
+        cwd: app.getAppPath(),
+        windowsHide: true
+      });
+      let stdout = "";
+      let stderr = "";
+      let stdoutBuffer = "";
+      let finalResult: SubtitleModelDownloadResult | null = null;
+
+      child.stdout.on("data", (chunk) => {
+        const text = chunk.toString();
+        stdout += text;
+        stdoutBuffer += text;
+
+        const lines = stdoutBuffer.split(/\r?\n/);
+        stdoutBuffer = lines.pop() ?? "";
+        for (const line of lines) {
+          const payload = parseSubtitleScriptPayload(line);
+          if (!payload) {
+            continue;
+          }
+
+          if (payload.event === "progress" && payload.progress) {
+            emitSubtitleModelDownloadProgress(payload.progress);
+            continue;
+          }
+
+          if (payload.event === "result") {
+            finalResult = payload.result as SubtitleModelDownloadResult;
+          }
+        }
+      });
+      child.stderr.on("data", (chunk) => {
+        stderr += chunk.toString();
+      });
+      child.on("error", (error) => {
+        const message = buildSubGenSetupMessage(error.message);
+        emitSubtitleModelDownloadProgress({
+          model,
+          stage: "error",
+          fileName: null,
+          filesCompleted: 0,
+          totalFiles: 0,
+          downloadedBytes: 0,
+          totalBytes: null,
+          percent: 0,
+          message
+        });
+        resolve({
+          ok: false,
+          model,
+          available: false,
+          modelPath: null,
+          message,
+          setupRequired: true
+        });
+      });
+      child.on("close", (code) => {
+        if (stdoutBuffer.trim().length > 0) {
+          const payload = parseSubtitleScriptPayload(stdoutBuffer);
+          if (payload?.event === "progress" && payload.progress) {
+            emitSubtitleModelDownloadProgress(payload.progress);
+          } else if (payload?.event === "result") {
+            finalResult = payload.result as SubtitleModelDownloadResult;
+          }
+        }
+
+        if (finalResult) {
+          resolve(finalResult);
+          return;
+        }
+
+        const message = stderr.trim() || stdout.trim() || `Whisper model download failed with exit code ${code}.`;
+        const setupRequired = isSubtitleSetupRequiredMessage(`${stdout}\n${stderr}`);
+        emitSubtitleModelDownloadProgress({
+          model,
+          stage: "error",
+          fileName: null,
+          filesCompleted: 0,
+          totalFiles: 0,
+          downloadedBytes: 0,
+          totalBytes: null,
+          percent: 0,
+          message: setupRequired ? buildSubGenSetupMessage(message) : message
+        });
+        resolve({
+          ok: false,
+          model,
+          available: false,
+          modelPath: null,
+          message: setupRequired ? buildSubGenSetupMessage(message) : message,
+          setupRequired
+        });
+      });
+    });
+  })();
+
+  activeSubtitleModelDownloads.set(model, downloadPromise);
+  try {
+    return await downloadPromise;
+  } finally {
+    activeSubtitleModelDownloads.delete(model);
+  }
+}
+
+function normalizeSubtitleOutputFileName(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return "";
+  }
+
+  const sanitized = trimmed
+    .replace(/[<>:"/\\|?*\u0000-\u001F]/g, "_")
+    .replace(/[. ]+$/g, "");
+
+  if (!sanitized) {
+    return "";
+  }
+
+  return sanitized.toLowerCase().endsWith(".srt") ? sanitized : `${sanitized}.srt`;
+}
+
+function resolveSubtitleOutputPath(movie: MovieRecord, options: SubtitleGenerationOptions): SubtitleGenerationPreview {
   const targetPath = buildTargetSubtitlePath({
     directory: movie.folderPath,
     title: movie.title,
@@ -256,12 +468,79 @@ async function runSubtitleGeneration(movie: MovieRecord, options: SubtitleGenera
     resolveLongPath: true,
     organizationSettings: database.getOrganizationSettings()
   });
+  const customFileName = options.outputFileName?.trim()
+    ? normalizeSubtitleOutputFileName(options.outputFileName)
+    : "";
+  const targetDirectory =
+    options.outputMode === "custom-directory"
+      ? options.outputDirectory?.trim() ?? ""
+      : path.dirname(targetPath);
   const finalTargetPath =
     options.outputMode === "output-srt"
       ? path.join(movie.folderPath, "output.srt")
-      : targetPath;
+      : options.outputMode === "custom-directory"
+        ? options.outputDirectory?.trim()
+          ? path.join(options.outputDirectory.trim(), customFileName || path.basename(targetPath))
+          : ""
+        : customFileName
+          ? path.join(path.dirname(targetPath), customFileName)
+          : targetPath;
 
-  const args = [scriptPath, "--input", movie.sourcePath, "--output", finalTargetPath, "--model", options.model];
+  if (options.outputMode === "custom-directory" && !finalTargetPath) {
+    return {
+      outputPath: null,
+      message: "Choose an output folder before generating subtitles."
+    };
+  }
+
+  if (options.outputFileName?.trim() && !customFileName) {
+    return {
+      outputPath: null,
+      message: "Choose a valid subtitle file name."
+    };
+  }
+
+  if (!targetDirectory.trim()) {
+    return {
+      outputPath: null,
+      message: "Choose a valid output folder."
+    };
+  }
+
+  return {
+    outputPath: finalTargetPath,
+    message: null
+  };
+}
+
+async function runSubtitleGeneration(movie: MovieRecord, options: SubtitleGenerationOptions): Promise<SubtitleGenerationResult> {
+  const scriptPath = resolveSubGenScriptPath();
+  const modelsRoot = resolveSubGenModelsRoot();
+  try {
+    await fsp.access(scriptPath);
+  } catch {
+    return {
+      ok: false,
+      message: buildSubGenSetupMessage("The generator script was not found."),
+      subtitlePath: null,
+      detectedLanguage: null,
+      setupRequired: true
+    };
+  }
+
+  const resolvedOutput = resolveSubtitleOutputPath(movie, options);
+  if (!resolvedOutput.outputPath) {
+    return {
+      ok: false,
+      message: resolvedOutput.message ?? "Unable to resolve subtitle output path.",
+      subtitlePath: null,
+      detectedLanguage: null,
+      setupRequired: false
+    };
+  }
+  const finalTargetPath = resolvedOutput.outputPath;
+
+  const args = [scriptPath, "generate", "--input", movie.sourcePath, "--output", finalTargetPath, "--model", options.model, "--models-root", modelsRoot];
   if (options.language !== "auto") {
     args.push("--language", options.language);
   }
@@ -291,8 +570,7 @@ async function runSubtitleGeneration(movie: MovieRecord, options: SubtitleGenera
     });
     child.on("close", (code) => {
       if (code !== 0) {
-        const lowered = `${stdout}\n${stderr}`.toLowerCase();
-        const setupRequired = lowered.includes("no module named") || lowered.includes("python was not found") || lowered.includes("not recognized");
+        const setupRequired = isSubtitleSetupRequiredMessage(`${stdout}\n${stderr}`);
         resolve({
           ok: false,
           message: setupRequired ? buildSubGenSetupMessage(stderr.trim() || stdout.trim()) : (stderr.trim() || stdout.trim() || `Subtitle generation failed with exit code ${code}.`),
@@ -422,20 +700,18 @@ async function fetchSubtitleCatResults(query: string): Promise<OnlineSubtitleRes
     const html = await response.text();
     const results: OnlineSubtitleResult[] = [];
 
-<<<<<<< HEAD
+    // Merge both subtitle row parsing strategies for robustness
+    // 1. Table row regex (original)
     const rowRegex = /<tr[^>]*>[\s\S]*?<\/tr>/gi;
     const rows = html.match(rowRegex) ?? [];
-
     for (const row of rows) {
       const pageLinkMatch = row.match(/href="(subs\/[^"]+\.html)"/i);
       if (!pageLinkMatch) continue;
-
       const detailUrl = `https://www.subtitlecat.com/${pageLinkMatch[1]}`;
       const downloadsMatch = row.match(/(\d+)\s+downloads?/i);
       const rowDownloads = downloadsMatch ? Number(downloadsMatch[1]) : 0;
       const rowTitleMatch = row.match(/<a[^>]+href="subs\/[^"]+\.html"[^>]*>([^<]+)<\/a>/i);
-      const rowTitle = rowTitleMatch?.[1]?.trim() ?? query;
-
+      const rowTitle = rowTitleMatch?.[1]?.trim() ?? q;
       try {
         const detailResponse = await fetch(detailUrl, {
           headers: {
@@ -446,13 +722,11 @@ async function fetchSubtitleCatResults(query: string): Promise<OnlineSubtitleRes
         });
         if (!detailResponse.ok) continue;
         const detailHtml = await detailResponse.text();
-
         const detailMatches = Array.from(
           detailHtml.matchAll(
             /<a[^>]+id="download_([a-z]{2}(?:-[A-Z]{2})?)"[^>]+href="([^"]+\.srt[^"]*)"[^>]*>(?:Download)?<\/a>/gi
           )
         );
-
         for (const match of detailMatches) {
           const langCode = match[1].toLowerCase();
           const downloadUrl = match[2].startsWith("http")
@@ -476,31 +750,22 @@ async function fetchSubtitleCatResults(query: string): Promise<OnlineSubtitleRes
       }
     }
 
-    return results.sort((a, b) => b.downloads - a.downloads || a.title.localeCompare(b.title)).slice(0, 30);
-=======
-    // New: Match subtitle rows by looking for lines with SONE-184 and a download link
-    // Each row is a | delimited line, so split by lines and look for download links
+    // 2. Line-based parsing (new)
     const lines = html.split(/\r?\n/);
     for (const line of lines) {
-      // Look for download link (e.g. href="/sub/xxxxxx/filename.srt")
       const linkMatch = line.match(/href=\"(\/sub\/[^\"]+\.srt)\"/i);
       if (!linkMatch) continue;
       const rawUrl = linkMatch[1];
       const downloadUrl = `https://www.subtitlecat.com${rawUrl}`;
-
-      // Extract title (e.g. SONE-184-xxx)
       const titleMatch = line.match(/>(SONE-[^<]+)</i) || line.match(/>([^<]{3,})<\/a>/i);
       const title = titleMatch?.[1]?.trim() ?? q;
-
-      // Extract language (look for e.g. translated from English, or flag alt)
       const langMatch = line.match(/translated from ([A-Za-z]+)/i) || line.match(/alt=\"([A-Za-z ]{2,30})\"/i);
       const language = langMatch?.[1]?.trim() ?? "Unknown";
       const langCode = language.toLowerCase().slice(0, 2);
       const downloadsMatch =
         line.match(/(\d[\d,]*)\s*(?:downloads?|dl)\b/i) ||
-        line.match(/⬇\s*(\d[\d,]*)/i);
+        line.match(/\u2b07\s*(\d[\d,]*)/i);
       const downloads = downloadsMatch ? Number(downloadsMatch[1].replace(/,/g, "")) : 0;
-
       const id = `${langCode}-${results.length}`;
       if (!results.some((r) => r.downloadUrl === downloadUrl)) {
         results.push({ id, title, language, languageCode: langCode, downloadUrl, downloads });
@@ -518,7 +783,6 @@ async function fetchSubtitleCatResults(query: string): Promise<OnlineSubtitleRes
       results = await searchOnce(query.toUpperCase());
     }
     return results;
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
   } catch {
     return [];
   }
@@ -549,7 +813,6 @@ function registerHandlers(): void {
 
   ipcMain.handle("settings:setGentleShortcut", async (_event, shortcut: string) => {
     database.setGentleShortcut(shortcut);
-    registerGentleUnlockShortcut();
     return true;
   });
 
@@ -651,12 +914,10 @@ function registerHandlers(): void {
       emitScanProgress(buildCancelledProgress(targetMode));
       return emptyScanSummary();
     }
-
-<<<<<<< HEAD
     // The picked folder is the SOURCE — don't save it as a library root.
     // Files will be moved into the configured library path (from organization settings).
     // If no library path is configured, the source folder acts as the de-facto root.
-=======
+    // However, also update roots for completeness (merge logic from incoming branch):
     const currentRoots = database.getRoots();
     const nextRoots = {
       ...currentRoots,
@@ -668,8 +929,6 @@ function registerHandlers(): void {
       )
     };
     database.setRoots(nextRoots);
-
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
     const rootsToScan: LibraryRoots =
       targetMode === "normal"
         ? { normal: result.filePaths, gentle: [] }
@@ -791,7 +1050,11 @@ function registerHandlers(): void {
             continue;
           }
 
-          await fs.unlink(p).catch(() => undefined);
+          try {
+            await fsp.unlink(p);
+          } catch {
+            // ignore error
+          }
 
           if (movieId) {
             database.deleteMovie(movieId);
@@ -812,6 +1075,20 @@ function registerHandlers(): void {
   ipcMain.handle("auth:toggleGentle", async () => {
     gentleUnlocked = !gentleUnlocked;
     return buildShellState();
+  });
+
+  ipcMain.handle("auth:unlockGentle", async (_event, pin: string) => {
+    const ok = database.verifyGentlePin(pin);
+    const message = ok
+      ? "Gentle library unlocked with PIN."
+      : "Incorrect PIN.";
+
+    if (ok) {
+      gentleUnlocked = true;
+      broadcastGentleState(message);
+    }
+
+    return { ok, message };
   });
 
   ipcMain.handle("actress:getPhotos", async () => {
@@ -886,6 +1163,15 @@ function registerHandlers(): void {
 
   ipcMain.handle("player:downloadSubtitle", async (_event, url: string): Promise<string | null> => {
     try {
+      if (url.startsWith("file://")) {
+        return await fsp.readFile(fileURLToPath(url), "utf8");
+      }
+
+      if (url.startsWith("mla-media:")) {
+        const filePath = fileURLToPath(url.replace(/^mla-media:/, "file:"));
+        return await fsp.readFile(filePath, "utf8");
+      }
+
       const response = await fetch(url, {
         headers: {
           "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
@@ -920,8 +1206,8 @@ function registerHandlers(): void {
         organizationSettings: database.getOrganizationSettings()
       });
 
-      await fs.mkdir(path.dirname(targetPath), { recursive: true });
-      await fs.writeFile(targetPath, content, "utf8");
+      await fsp.mkdir(path.dirname(targetPath), { recursive: true });
+      await fsp.writeFile(targetPath, content, "utf8");
       database.upsertSubtitle(movieId, targetPath, language);
       return targetPath;
     }
@@ -936,7 +1222,18 @@ function registerHandlers(): void {
     return settings;
   });
 
-<<<<<<< HEAD
+  ipcMain.handle("player:getPlaybackCheckpoint", (_event, movieId: string) => {
+    return database.getPlaybackCheckpoint(movieId);
+  });
+
+  ipcMain.handle("player:savePlaybackCheckpoint", (_event, movieId: string, positionSeconds: number) => {
+    return database.savePlaybackCheckpoint(movieId, positionSeconds);
+  });
+
+  ipcMain.handle("player:clearPlaybackCheckpoint", (_event, movieId: string) => {
+    database.clearPlaybackCheckpoint(movieId);
+  });
+
   ipcMain.handle("player:getFileUrl", (_event, filePath: string, folderPath?: string | null): string => {
     const resolvedPath =
       path.isAbsolute(filePath)
@@ -979,24 +1276,6 @@ function registerHandlers(): void {
         error: error instanceof Error ? error.message : "Unknown conversion error"
       };
     }
-=======
-  ipcMain.handle("player:getPlaybackCheckpoint", (_event, movieId: string) => {
-    return database.getPlaybackCheckpoint(movieId);
-  });
-
-  ipcMain.handle("player:savePlaybackCheckpoint", (_event, movieId: string, positionSeconds: number) => {
-    return database.savePlaybackCheckpoint(movieId, positionSeconds);
-  });
-
-  ipcMain.handle("player:clearPlaybackCheckpoint", (_event, movieId: string) => {
-    database.clearPlaybackCheckpoint(movieId);
-  });
-
-  ipcMain.handle("player:getFileUrl", (_event, filePath: string): string => {
-    // Convert Windows backslashes and return file:// URL for the renderer
-    const normalized = filePath.replace(/\\/g, "/");
-    return `file:///${normalized}`;
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
   });
 
   ipcMain.handle("subtitle:generateForMovie", async (_event, movieId: string, options: SubtitleGenerationOptions): Promise<SubtitleGenerationResult> => {
@@ -1012,6 +1291,26 @@ function registerHandlers(): void {
     }
 
     return runSubtitleGeneration(movie, options);
+  });
+
+  ipcMain.handle("subtitle:getModelAvailability", async (_event, model: SubtitleGenerationOptions["model"]): Promise<SubtitleModelAvailability> => {
+    return getSubtitleModelAvailability(model);
+  });
+
+  ipcMain.handle("subtitle:downloadModel", async (_event, model: SubtitleGenerationOptions["model"]): Promise<SubtitleModelDownloadResult> => {
+    return downloadSubtitleModel(model);
+  });
+
+  ipcMain.handle("subtitle:previewOutput", async (_event, movieId: string, options: SubtitleGenerationOptions): Promise<SubtitleGenerationPreview> => {
+    const movie = database.getMovie(movieId);
+    if (!movie) {
+      return {
+        outputPath: null,
+        message: "Movie not found."
+      };
+    }
+
+    return resolveSubtitleOutputPath(movie, options);
   });
 }
 
@@ -1051,12 +1350,6 @@ app.whenReady().then(() => {
   registerHandlers();
   createWindow();
 
-  // Register global shortcut for Ctrl+Shift+D → toggle gentle mode
-  globalShortcut.register("CommandOrControl+Shift+D", () => {
-    gentleUnlocked = !gentleUnlocked;
-    mainWindow?.webContents.send("gentle:toggled", buildShellState());
-  });
-
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow();
@@ -1065,7 +1358,6 @@ app.whenReady().then(() => {
 });
 
 app.on("window-all-closed", () => {
-  globalShortcut.unregisterAll();
   if (process.platform !== "darwin") {
     app.quit();
   }
@@ -1073,8 +1365,4 @@ app.on("window-all-closed", () => {
 
 app.on("before-quit", () => {
   database?.close();
-  if (registeredGentleShortcut) {
-    globalShortcut.unregister(registeredGentleShortcut);
-    registeredGentleShortcut = null;
-  }
 });

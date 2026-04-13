@@ -309,20 +309,16 @@ export async function scanLibraries(
           candidate.videoFile,
           metadataSettings
         );
-<<<<<<< HEAD
         // Read .nfo sidecar for metadata (actresses, title, etc.)
         const nfoData = await readNfoMetadata(candidate.videoFile);
 
         // Merge actress info: online > nfo > empty
+        const resolvedVideoId = onlineMetadata?.videoId ?? candidate.parsed.videoId;
         const actresses = onlineMetadata?.actresses?.length
           ? onlineMetadata.actresses
           : nfoData.actresses?.length
             ? nfoData.actresses
             : [];
-=======
-        const resolvedVideoId = onlineMetadata?.videoId ?? candidate.parsed.videoId;
-        const actresses = onlineMetadata?.actresses ?? [];
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
 
         // Fetch actress profile photos in background (best-effort)
         if (actresses.length > 0) {
@@ -337,13 +333,8 @@ export async function scanLibraries(
           root: candidate.root,
           videoPath: candidate.videoFile,
           title: candidate.parsed.title,
-<<<<<<< HEAD
           year: candidate.parsed.year ?? nfoData.year ?? null,
-          videoId: candidate.parsed.videoId ?? nfoData.videoId ?? null,
-=======
-          year: candidate.parsed.year,
-          videoId: resolvedVideoId,
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
+          videoId: resolvedVideoId ?? "",
           actresses,
           modelName: onlineMetadata?.modelName ?? nfoData.studio ?? null,
           subtitles,
@@ -560,7 +551,7 @@ async function applyProcessingOptions(params: {
         libraryMode: params.libraryMode,
         title: params.title,
         year: params.year,
-        videoId: params.videoId,
+        videoId: params.videoId ?? "",
         actresses: params.actresses,
         modelName: params.modelName,
         resolveLongPath: params.scanOptions.resolveLongPath,
@@ -584,7 +575,7 @@ async function applyProcessingOptions(params: {
         libraryMode: params.libraryMode,
         title: params.title,
         year: params.year,
-        videoId: params.videoId,
+        videoId: params.videoId ?? "",
         actresses: params.actresses,
         modelName: params.modelName,
         resolveLongPath: params.scanOptions.resolveLongPath,
@@ -652,37 +643,35 @@ async function applyProcessingOptions(params: {
     currentSubtitles = movedSubtitles;
   }
 
-<<<<<<< HEAD
   // Write .nfo sidecar for all library modes
   if (needsOrganizedPlacement) {
-=======
-  if (
-    params.scanOptions.autoDownloadSubtitleFromSubtitleCat &&
-    params.videoId &&
-    currentSubtitles.length === 0
-  ) {
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
-    try {
-      const downloadedSubtitle = await downloadBestSubtitleFromSubtitleCat({
-        directory: currentFolderPath,
-        title: params.title,
-        year: params.year,
-        videoId: params.videoId,
-        actresses: params.actresses,
-        modelName: params.modelName,
-        preferredLanguage: params.scanOptions.preferredSubtitleLanguage,
-        resolveLongPath: params.scanOptions.resolveLongPath,
-        organizationSettings: params.organizationSettings
-      });
-
-      if (downloadedSubtitle) {
-        currentSubtitles = [downloadedSubtitle.subtitle];
-        subtitleSearchLog = downloadedSubtitle.matchedQuery === params.videoId
-          ? `SubtitleCat matched using video ID "${downloadedSubtitle.matchedQuery}".`
-          : `SubtitleCat matched using fallback query "${downloadedSubtitle.matchedQuery}".`;
+    // Only fetch from SubtitleCat when no local subtitle was matched and moved.
+    if (
+      params.scanOptions.autoDownloadSubtitleFromSubtitleCat &&
+      params.videoId &&
+      currentSubtitles.length === 0
+    ) {
+      try {
+        const downloadedSubtitle = await downloadBestSubtitleFromSubtitleCat({
+          directory: currentFolderPath,
+          title: params.title,
+          year: params.year,
+          videoId: params.videoId,
+          actresses: params.actresses,
+          modelName: params.modelName,
+          preferredLanguage: params.scanOptions.preferredSubtitleLanguage,
+          resolveLongPath: params.scanOptions.resolveLongPath,
+          organizationSettings: params.organizationSettings
+        });
+        if (downloadedSubtitle && downloadedSubtitle.subtitle) {
+          currentSubtitles.push(downloadedSubtitle.subtitle);
+          subtitleSearchLog = downloadedSubtitle.matchedQuery === params.videoId
+            ? `SubtitleCat matched using video ID "${downloadedSubtitle.matchedQuery}".`
+            : `SubtitleCat matched using fallback query "${downloadedSubtitle.matchedQuery}".`;
+        }
+      } catch (e) {
+        // Ignore subtitle download errors
       }
-    } catch (error) {
-      warnings.push(`SubtitleCat download failed: ${formatError(error)}`);
     }
   }
 
@@ -1186,15 +1175,6 @@ function parseMetadata(stem: string): ParsedMetadata {
 }
 
 async function resolveOnlineImportMetadata(
-<<<<<<< HEAD
-  _mode: LibraryMode,
-  videoId: string | null
-): Promise<OnlineMovieMetadata | null> {
-  if (!videoId) {
-    return null;
-  }
-
-=======
   mode: LibraryMode,
   videoId: string | null,
   title: string,
@@ -1202,7 +1182,9 @@ async function resolveOnlineImportMetadata(
   sourcePath: string,
   metadataSettings: MetadataSettings
 ): Promise<OnlineMovieMetadata | null> {
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
+  if (!videoId) {
+    return null;
+  }
   try {
     return await resolveOnlineMovieMetadata(
       {

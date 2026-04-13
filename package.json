@@ -5,6 +5,7 @@
     "main": "dist/main/main.js",
     "scripts": {
         "build": "tsc -b && vite build",
+        "postinstall": "electron-builder install-app-deps",
         "start": "npm run rebuild:electron && electron .",
         "dev": "node scripts/dev.cjs",
         "rebuild:node": "npm rebuild better-sqlite3",
@@ -13,6 +14,7 @@
         "test:e2e": "npm run rebuild:electron && npm run build && playwright test",
         "dist": "electron-builder --win --x64"
     },
+    "author": "Theo",
     "dependencies": {
         "@modelcontextprotocol/sdk": "^1.0.0",
         "better-sqlite3": "^12.8.0",
@@ -56,6 +58,7 @@
             "output": "dist_electron"
         },
         "win": {
+            "icon": "resources/icon.ico",
             "target": [
                 "nsis"
             ],

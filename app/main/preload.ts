@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type {
   AppShellState,
-  DuplicateGroup,
+  ConvertVideoResult,
   MetadataSettings,
   LibraryMode,
   MovieRecord,
@@ -13,7 +13,11 @@ import type {
   ScanAutomationOptions,
   ScanProgress,
   ScanSummary,
+  SubtitleModelAvailability,
+  SubtitleModelDownloadProgress,
+  SubtitleModelDownloadResult,
   SubtitleGenerationOptions,
+  SubtitleGenerationPreview,
   SubtitleGenerationResult,
   SubtitleScanResult
 } from "../shared/contracts";
@@ -64,13 +68,10 @@ const api = {
     ipcRenderer.invoke("movies:moveMode", movieId, mode),
   moveMovies: (movieIds: string[], mode: LibraryMode): Promise<MovieRecord[]> =>
     ipcRenderer.invoke("movies:batchMoveMode", movieIds, mode),
-<<<<<<< HEAD
   unlockGentle: (pin: string): Promise<{ ok: boolean; message: string }> =>
     ipcRenderer.invoke("auth:unlockGentle", pin),
   toggleGentle: (): Promise<AppShellState> =>
     ipcRenderer.invoke("auth:toggleGentle"),
-=======
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
   getActressPhotos: (): Promise<Record<string, string>> =>
     ipcRenderer.invoke("actress:getPhotos"),
   getActressRegions: (): Promise<Record<string, string>> =>
@@ -99,21 +100,16 @@ const api = {
     ipcRenderer.invoke("player:getSettings"),
   playerSaveSettings: (settings: PlayerSettings): Promise<PlayerSettings> =>
     ipcRenderer.invoke("player:saveSettings", settings),
-<<<<<<< HEAD
-  playerGetFileUrl: (filePath: string, folderPath?: string | null): Promise<string> =>
-    ipcRenderer.invoke("player:getFileUrl", filePath, folderPath ?? null),
-  playerConvertToMp4: (filePath: string): Promise<string | null> =>
-    ipcRenderer.invoke("player:convertToMp4", filePath),
-=======
   playerGetPlaybackCheckpoint: (movieId: string): Promise<PlaybackCheckpoint | null> =>
     ipcRenderer.invoke("player:getPlaybackCheckpoint", movieId),
   playerSavePlaybackCheckpoint: (movieId: string, positionSeconds: number): Promise<PlaybackCheckpoint> =>
     ipcRenderer.invoke("player:savePlaybackCheckpoint", movieId, positionSeconds),
   playerClearPlaybackCheckpoint: (movieId: string): Promise<void> =>
     ipcRenderer.invoke("player:clearPlaybackCheckpoint", movieId),
-  playerGetFileUrl: (filePath: string): Promise<string> =>
-    ipcRenderer.invoke("player:getFileUrl", filePath),
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
+  playerGetFileUrl: (filePath: string, folderPath?: string | null): Promise<string> =>
+    ipcRenderer.invoke("player:getFileUrl", filePath, folderPath ?? null),
+  playerConvertToMp4: (filePath: string): Promise<ConvertVideoResult> =>
+    ipcRenderer.invoke("player:convertToMp4", filePath),
   onScanProgress: (handler: (progress: ScanProgress) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, progress: ScanProgress) => {
       handler(progress);
@@ -142,7 +138,6 @@ const api = {
     ipcRenderer.invoke("subtitle:removeDir", dir),
   scanSubtitleDirs: (): Promise<SubtitleScanResult> =>
     ipcRenderer.invoke("subtitle:scan"),
-<<<<<<< HEAD
   addVideoFiles: (): Promise<{ added: number; skipped: number }> =>
     ipcRenderer.invoke("movies:addFiles"),
   onGentleToggled: (handler: (state: AppShellState) => void): (() => void) => {
@@ -154,10 +149,23 @@ const api = {
       ipcRenderer.removeListener("gentle:toggled", listener);
     };
   },
-=======
   generateSubtitleForMovie: (movieId: string, options: SubtitleGenerationOptions): Promise<SubtitleGenerationResult> =>
     ipcRenderer.invoke("subtitle:generateForMovie", movieId, options),
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
+  getSubtitleModelAvailability: (model: SubtitleGenerationOptions["model"]): Promise<SubtitleModelAvailability> =>
+    ipcRenderer.invoke("subtitle:getModelAvailability", model),
+  downloadSubtitleModel: (model: SubtitleGenerationOptions["model"]): Promise<SubtitleModelDownloadResult> =>
+    ipcRenderer.invoke("subtitle:downloadModel", model),
+  onSubtitleModelDownloadProgress: (handler: (progress: SubtitleModelDownloadProgress) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: SubtitleModelDownloadProgress) => {
+      handler(progress);
+    };
+    ipcRenderer.on("subtitle:modelDownloadProgress", listener);
+    return () => {
+      ipcRenderer.removeListener("subtitle:modelDownloadProgress", listener);
+    };
+  },
+  previewSubtitleOutput: (movieId: string, options: SubtitleGenerationOptions): Promise<SubtitleGenerationPreview> =>
+    ipcRenderer.invoke("subtitle:previewOutput", movieId, options)
 };
 
 contextBridge.exposeInMainWorld("desktopApi", api);

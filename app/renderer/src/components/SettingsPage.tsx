@@ -4,6 +4,8 @@ import type {
   MetadataSettings,
   OrganizationSettings,
   PlayerSettings,
+  SubtitleGenerationModel,
+  SubtitleModelAvailability,
   SubtitleScanResult,
 } from "../../../shared/contracts";
 import {
@@ -82,18 +84,50 @@ export function SettingsPage({
   onRunSubtitleScan,
   onPickLibraryFolder
 }: SettingsPageProps) {
+  const whisperModels: SubtitleGenerationModel[] = ["small", "medium", "large-v3"];
   const [gentleShortcutDraft, setGentleShortcutDraft] = useState("");
   const [gentleSaveStatus, setGentleSaveStatus] = useState<string | null>(null);
+  const [subtitleModelStatuses, setSubtitleModelStatuses] = useState<SubtitleModelAvailability[]>([]);
+  const [isRefreshingSubtitleModels, setIsRefreshingSubtitleModels] = useState(false);
+
+  const refreshSubtitleModelStatuses = async () => {
+    setIsRefreshingSubtitleModels(true);
+    try {
+      const statuses = await Promise.all(
+        whisperModels.map((model) => window.desktopApi.getSubtitleModelAvailability(model))
+      );
+      setSubtitleModelStatuses(statuses);
+    } catch {
+      setSubtitleModelStatuses(
+        whisperModels.map((model) => ({
+          model,
+          available: false,
+          modelPath: null,
+          message: "Unable to check model status.",
+        }))
+      );
+    } finally {
+      setIsRefreshingSubtitleModels(false);
+    }
+  };
 
   useEffect(() => {
     // Load current shortcut on mount
     void window.desktopApi.getGentleShortcut().then(setGentleShortcutDraft);
+    void refreshSubtitleModelStatuses();
   }, []);
 
   const handleSaveGentleShortcut = async () => {
     setGentleSaveStatus(null);
     try {
+      const nextShortcut = gentleShortcutDraft.trim() || "Ctrl+Alt+D";
       await window.desktopApi.setGentleShortcut(gentleShortcutDraft.trim());
+      window.dispatchEvent(
+        new CustomEvent("mla:gentleShortcutChanged", {
+          detail: nextShortcut,
+        })
+      );
+      setGentleShortcutDraft(nextShortcut);
       setGentleSaveStatus("Saved!");
     } catch (e) {
       setGentleSaveStatus("Failed to save");
@@ -491,10 +525,10 @@ export function SettingsPage({
         {/* ── Gentle mode security ── */}
         <div className="panel">
           <p className="eyebrow">Gentle mode security</p>
-          <h3>Unlock shortcut</h3>
+          <h3>In-app unlock shortcut</h3>
           <div className="settings-form">
             <label>
-              Unlock shortcut key
+              Shortcut key
               <input
                 type="text"
                 placeholder="Ctrl+Alt+D"
@@ -502,6 +536,9 @@ export function SettingsPage({
                 onChange={e => setGentleShortcutDraft(e.target.value)}
               />
             </label>
+            <p className="subtle">
+              This shortcut only works while MLA+ is focused. It does not register outside the app.
+            </p>
             <div className="inline-actions">
               <button
                 className="primary-button"
@@ -512,6 +549,43 @@ export function SettingsPage({
               </button>
               {gentleSaveStatus && <span style={{ marginLeft: 12 }}>{gentleSaveStatus}</span>}
             </div>
+          </div>
+        </div>
+
+        <div className="panel">
+          <p className="eyebrow">Whisper models</p>
+          <h3>Sub-Gen model cache</h3>
+          <p className="subtle">
+            Check which local Whisper models are ready before starting subtitle generation.
+          </p>
+          <div className="inline-actions" style={{ marginBottom: "0.75rem" }}>
+            <button
+              className="secondary-button"
+              disabled={isRefreshingSubtitleModels}
+              onClick={() => void refreshSubtitleModelStatuses()}
+              type="button"
+            >
+              {isRefreshingSubtitleModels ? "Refreshing..." : "Refresh model status"}
+            </button>
+          </div>
+          <div className="home-status-list" style={{ marginTop: 0 }}>
+            {subtitleModelStatuses.map((status) => (
+              <div key={status.model}>
+                <strong>{status.model}</strong>
+                <span>
+                  {status.available ? "Installed" : status.message ?? "Not installed"}
+                </span>
+                {status.modelPath && (
+                  <span>{status.modelPath}</span>
+                )}
+              </div>
+            ))}
+            {subtitleModelStatuses.length === 0 && (
+              <div>
+                <strong>Status</strong>
+                <span>{isRefreshingSubtitleModels ? "Checking models..." : "No model status loaded yet."}</span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -641,7 +715,7 @@ export function SettingsPage({
             <li>Platform: {appState.platform}</li>
             <li>Version: {appState.version}</li>
             <li>Gentle unlocked: {appState.gentleUnlocked ? "Yes" : "No"}</li>
-            <li>Default unlock shortcut: Ctrl+Alt+D</li>
+            <li>Default in-app unlock shortcut: Ctrl+Alt+D</li>
           </ul>
         </div>
 

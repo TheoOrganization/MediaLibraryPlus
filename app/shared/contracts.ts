@@ -17,12 +17,14 @@ export interface SubtitleRecord {
 
 export type SubtitleGenerationLanguage = "auto" | "ja" | "zh";
 export type SubtitleGenerationModel = "small" | "medium" | "large-v3";
-export type SubtitleGenerationOutputMode = "library-default" | "output-srt";
+export type SubtitleGenerationOutputMode = "library-default" | "output-srt" | "custom-directory";
 
 export interface SubtitleGenerationOptions {
   language: SubtitleGenerationLanguage;
   model: SubtitleGenerationModel;
   outputMode: SubtitleGenerationOutputMode;
+  outputDirectory?: string | null;
+  outputFileName?: string | null;
 }
 
 export interface SubtitleGenerationResult {
@@ -30,6 +32,39 @@ export interface SubtitleGenerationResult {
   message: string;
   subtitlePath: string | null;
   detectedLanguage: string | null;
+  setupRequired: boolean;
+}
+
+export interface SubtitleGenerationPreview {
+  outputPath: string | null;
+  message: string | null;
+}
+
+export interface SubtitleModelAvailability {
+  model: SubtitleGenerationModel;
+  available: boolean;
+  modelPath: string | null;
+  message: string | null;
+}
+
+export interface SubtitleModelDownloadProgress {
+  model: SubtitleGenerationModel;
+  stage: "starting" | "downloading" | "completed" | "error";
+  fileName: string | null;
+  filesCompleted: number;
+  totalFiles: number;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number;
+  message: string;
+}
+
+export interface SubtitleModelDownloadResult {
+  ok: boolean;
+  model: SubtitleGenerationModel;
+  available: boolean;
+  modelPath: string | null;
+  message: string;
   setupRequired: boolean;
 }
 
@@ -48,9 +83,7 @@ export interface PlayerSettings {
   subtitleColor: string;
   autoPlayNext: boolean;
   rememberPosition: boolean;
-<<<<<<< HEAD
   seekDuration: number;
-=======
   videoFilterPreset: "none" | "vivid" | "warm" | "cool" | "mono" | "sepia";
   videoFilterStrength: number;
 }
@@ -59,7 +92,6 @@ export interface PlaybackCheckpoint {
   movieId: string;
   positionSeconds: number;
   updatedAt: string;
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
 }
 
 export interface MovieRecord {

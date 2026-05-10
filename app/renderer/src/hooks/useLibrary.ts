@@ -175,10 +175,6 @@ export function useLibrary({
         studio: getDominantLabel(info.studios),
         tag: getDominantLabel(info.tags),
       }))
-<<<<<<< HEAD
-      .sort((a, b) => b.count - a.count);
-  }, [allMoviesPool, movies, actressModeFilter, actressPhotos, gentleUnlocked]);
-=======
       .sort((a, b) => {
         switch (actressSortMode) {
           case "studio":
@@ -190,8 +186,7 @@ export function useLibrary({
             return b.count - a.count || a.name.localeCompare(b.name);
         }
       });
-  }, [allMoviesPool, movies, actressModeFilter, actressPhotos, actressRegions, actressSortMode]);
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
+  }, [allMoviesPool, movies, actressModeFilter, actressPhotos, actressRegions, actressSortMode, gentleUnlocked]);
 
   // Reset pagination and refresh when search or gentle-lock status changes
   useEffect(() => {

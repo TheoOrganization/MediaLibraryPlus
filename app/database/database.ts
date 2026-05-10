@@ -595,12 +595,9 @@ export class DatabaseClient {
     subtitleColor: "#ffffff",
     autoPlayNext: false,
     rememberPosition: true,
-<<<<<<< HEAD
-    seekDuration: 10
-=======
+    seekDuration: 10,
     videoFilterPreset: "none",
     videoFilterStrength: 50
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
   };
 
   getPlayerSettings(): PlayerSettings {
@@ -615,9 +612,7 @@ export class DatabaseClient {
         subtitleColor: typeof parsed.subtitleColor === "string" ? parsed.subtitleColor : d.subtitleColor,
         autoPlayNext: typeof parsed.autoPlayNext === "boolean" ? parsed.autoPlayNext : d.autoPlayNext,
         rememberPosition: typeof parsed.rememberPosition === "boolean" ? parsed.rememberPosition : d.rememberPosition,
-<<<<<<< HEAD
-        seekDuration: typeof parsed.seekDuration === "number" ? parsed.seekDuration : d.seekDuration
-=======
+        seekDuration: typeof parsed.seekDuration === "number" ? parsed.seekDuration : d.seekDuration,
         videoFilterPreset:
           parsed.videoFilterPreset === "vivid" ||
           parsed.videoFilterPreset === "warm" ||
@@ -630,7 +625,6 @@ export class DatabaseClient {
           typeof parsed.videoFilterStrength === "number"
             ? Math.max(0, Math.min(100, parsed.videoFilterStrength))
             : d.videoFilterStrength
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
       };
     } catch {
       return { ...DatabaseClient.DEFAULT_PLAYER_SETTINGS };

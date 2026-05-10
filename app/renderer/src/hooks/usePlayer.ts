@@ -37,12 +37,9 @@ export function usePlayer({ desktopApi, movies, allMoviesPool, onSubtitleInstall
     subtitleColor: "#ffffff",
     autoPlayNext: false,
     rememberPosition: true,
-<<<<<<< HEAD
     seekDuration: 10,
-=======
     videoFilterPreset: "none",
     videoFilterStrength: 50,
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
   });
   const moviesRef = useRef<MovieRecord[]>(movies);
   moviesRef.current = movies;
@@ -92,12 +89,9 @@ export function usePlayer({ desktopApi, movies, allMoviesPool, onSubtitleInstall
     subtitleColor: "#ffffff",
     autoPlayNext: false,
     rememberPosition: true,
-<<<<<<< HEAD
     seekDuration: 10,
-=======
     videoFilterPreset: "none",
     videoFilterStrength: 50,
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
   });
   const [playerShowMovieList, setPlayerShowMovieList] = useState(false);
   const [playerHoveredMovieId, setPlayerHoveredMovieId] = useState<string | null>(null);
@@ -248,9 +242,6 @@ export function usePlayer({ desktopApi, movies, allMoviesPool, onSubtitleInstall
     setPlayerCurrentTime(0);
     setPlayerDuration(0);
     setPlayerPlaying(false);
-<<<<<<< HEAD
-    const fileUrl = await desktopApi.playerGetFileUrl(movie.sourcePath, movie.folderPath);
-=======
     lastCheckpointSaveRef.current = { movieId: movie.id, positionSeconds: 0 };
     const inMemoryPosition = positionMemoryRef.current.get(movie.id);
     if (playerSettingsRef.current.rememberPosition && typeof inMemoryPosition === "number" && inMemoryPosition > 5) {
@@ -267,8 +258,7 @@ export function usePlayer({ desktopApi, movies, allMoviesPool, onSubtitleInstall
     } else {
       pendingRestorePositionRef.current = null;
     }
-    const fileUrl = await desktopApi.playerGetFileUrl(movie.sourcePath);
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
+    const fileUrl = await desktopApi.playerGetFileUrl(movie.sourcePath, movie.folderPath);
     setPlayerFileUrl(fileUrl);
     // Auto-load first local subtitle if available
     if (movie.subtitles.length > 0) {
@@ -317,18 +307,13 @@ export function usePlayer({ desktopApi, movies, allMoviesPool, onSubtitleInstall
       const filtered =
         playerSubTargetLang === "all"
           ? all
-<<<<<<< HEAD
           : all.filter((s) => matchesTargetLanguage(s, playerSubTargetLang));
-=======
-          : all.filter((subtitle) => matchesTargetLanguage(subtitle));
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
       setPlayerSubtitles(filtered.sort((left, right) => right.downloads - left.downloads || left.title.localeCompare(right.title)));
     } catch { /* ignore */ }
     setPlayerSubHasSearched(true);
     setPlayerSubSearching(false);
   }
 
-<<<<<<< HEAD
   async function convertMovieToMp4(movie: MovieRecord): Promise<boolean> {
     if (!desktopApi) return false;
     setPlayerPlaybackError(null);
@@ -352,19 +337,12 @@ export function usePlayer({ desktopApi, movies, allMoviesPool, onSubtitleInstall
     const code = subtitle.languageCode.toLowerCase();
     const language = subtitle.language.toLowerCase();
     const target = targetLang.toLowerCase();
-=======
-  function matchesTargetLanguage(subtitle: OnlineSubtitleResult): boolean {
-    const language = subtitle.language.toLowerCase();
-    const code = subtitle.languageCode.toLowerCase();
-    const target = playerSubTargetLang.toLowerCase();
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
 
     if (target === "all") {
       return true;
     }
 
     if (target === "zh-hans") {
-<<<<<<< HEAD
       return code === "zh-hans" || code === "zh" || code === "zh-cn" || code === "zh-sg" || language.includes("simplified");
     }
 
@@ -374,17 +352,6 @@ export function usePlayer({ desktopApi, movies, allMoviesPool, onSubtitleInstall
 
     if (target === "zh") {
       return code.startsWith("zh") || language.includes("chinese");
-=======
-      return code === "zh" || language.includes("simplified") || language.includes("chinese simplified");
-    }
-
-    if (target === "zh-hant") {
-      return code === "zh" || language.includes("traditional") || language.includes("chinese traditional");
-    }
-
-    if (target === "zh") {
-      return code === "zh" || language.includes("chinese");
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
     }
 
     return (
@@ -455,12 +422,9 @@ export function usePlayer({ desktopApi, movies, allMoviesPool, onSubtitleInstall
     playerIsFullscreen,
     // Functions
     loadMovieIntoPlayer,
-<<<<<<< HEAD
     convertMovieToMp4,
-=======
     handlePlaybackTimeUpdate,
     handlePlaybackEnded,
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
     applySubtitle,
     handleDownloadSubtitle,
     handleSearchSubtitles,

@@ -19,11 +19,6 @@ import { HomePage } from "./components/HomePage";
 import { LibraryPage } from "./components/LibraryPage";
 import { SearchPage } from "./components/SearchPage";
 import { DuplicateResolutionModal } from "./components/DuplicateResolutionModal";
-<<<<<<< HEAD
-import { PinPromptDialog } from "./components/PinPromptDialog";
-=======
-import { MovieTile } from "./components/MovieTile";
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
 import { PlayerPage } from "./components/PlayerPage";
 import { PinPromptDialog } from "./components/PinPromptDialog";
 import { ScanOptionsDialog } from "./components/ScanOptionsDialog";
@@ -377,7 +372,6 @@ export function App() {
 
   // ── Keyboard shortcuts ───────────────────────────────────────────────────
   useKeyboardShortcuts({
-<<<<<<< HEAD
     onToggleGentle: async () => {
       if (!desktopApi) return;
       const nextState = await desktopApi.toggleGentle();
@@ -393,7 +387,6 @@ export function App() {
           : "Gentle mode disabled."
       );
     },
-=======
     desktopApi,
     appState,
     isScanning,
@@ -413,7 +406,6 @@ export function App() {
     navigatePlaylist,
     handleScanSaved: () => void handleScanSaved(),
     openScanOptions,
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
   });
 
   // ── Listen for globalShortcut gentle toggle from main process ───────────
@@ -431,40 +423,12 @@ export function App() {
           ? "Gentle mode enabled."
           : "Gentle mode disabled."
       );
-<<<<<<< HEAD
     });
     return cleanup;
   }, [desktopApi]); // eslint-disable-line react-hooks/exhaustive-deps
-=======
-    } catch {
-      setStatusMessage("Desktop shell ready. Choose a media folder and scan it.");
-    }
-
-    // Load all movies pool for actress directory in background
-    try {
-      const allMovies = await desktopApi.listAllMovies();
-      setAllMoviesPool(allMovies);
-    } catch { /* not critical */ }
-
-    // Load cached actress photos
-    try {
-      const photos = await desktopApi.getActressPhotos();
-      setActressPhotos(photos);
-    } catch { /* not critical */ }
-
-    try {
-      const regions = await desktopApi.getActressRegions();
-      setActressRegions(regions);
-    } catch { /* not critical */ }
-
-    // Load player settings
-    try {
-      const ps = await desktopApi.playerGetSettings();
-      player.setPlayerSettings(ps);
-      player.setPlayerVolume(ps.defaultVolume);
-    } catch { /* not critical */ }
-  }
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
+    });
+    return cleanup;
+  }, [desktopApi, settings, refreshMovies, deferredSearch, actressModeFilter, setActressModeFilter]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!desktopApi) {
     return (
@@ -558,7 +522,6 @@ export function App() {
             selectedActress={selectedActress}
             setSelectedActress={setSelectedActress}
             actressGridCols={actressGridCols}
-<<<<<<< HEAD
             changeActressGridCols={changeActressGridCols}
             actressModeFilter={actressModeFilter}
             setActressModeFilter={setActressModeFilter}
@@ -570,20 +533,15 @@ export function App() {
             allMoviesPool={allMoviesPool}
             movies={movies}
             selectedMovieId={selectedMovieId}
-=======
-          changeActressGridCols={changeActressGridCols}
-          actressModeFilter={actressModeFilter}
-          setActressModeFilter={setActressModeFilter}
-          actressSortMode={actressSortMode}
-          setActressSortMode={setActressSortMode}
-          isRefreshingActressPhotos={isRefreshingActressPhotos}
-          setIsRefreshingActressPhotos={setIsRefreshingActressPhotos}
-          actressPhotos={actressPhotos}
-          setActressPhotos={setActressPhotos}
-          allMoviesPool={allMoviesPool}
-          movies={movies}
-          selectedMovieId={selectedMovieId}
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
+            actressSortMode={actressSortMode}
+            setActressSortMode={setActressSortMode}
+            isRefreshingActressPhotos={isRefreshingActressPhotos}
+            setIsRefreshingActressPhotos={setIsRefreshingActressPhotos}
+            actressPhotos={actressPhotos}
+            setActressPhotos={setActressPhotos}
+            allMoviesPool={allMoviesPool}
+            movies={movies}
+            selectedMovieId={selectedMovieId}
             setSelectedMovieId={setSelectedMovieId}
             setActivePage={setActivePage}
             setContextMenu={setContextMenu}
@@ -680,13 +638,11 @@ export function App() {
             applySubtitle={applySubtitle}
             handleSearchSubtitles={handleSearchSubtitles}
             handleDownloadSubtitle={handleDownloadSubtitle}
-<<<<<<< HEAD
             convertMovieToMp4={convertMovieToMp4}
-=======
             pendingRestorePositionRef={pendingRestorePositionRef}
             handlePlaybackTimeUpdate={handlePlaybackTimeUpdate}
             handlePlaybackEnded={handlePlaybackEnded}
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
+            convertMovieToMp4={convertMovieToMp4}
             playerSaveSettings={async (s) => { await desktopApi?.playerSaveSettings(s); }}
             playerDownloadSubtitleFile={async (url) => desktopApi?.playerDownloadSubtitle(url) ?? null}
             playerOpenFile={async (filePath) => { await desktopApi?.openFile(filePath); }}

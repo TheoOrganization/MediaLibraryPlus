@@ -1,16 +1,7 @@
-<<<<<<< HEAD
-import type React from "react";
-import { useState } from "react";
-=======
 import React, { useState, useEffect, useRef } from "react";
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
 import type { MovieRecord, OnlineSubtitleResult, PlayerSettings } from "../../../shared/contracts";
-import type { } from "react";
 import { formatTime } from "../utils";
-<<<<<<< HEAD
 import { extractStrictJavVideoIdCandidates, extractVideoIdCandidates } from "../../../shared/videoId";
-=======
-import { extractStrictJavVideoIdCandidates } from "../../../shared/videoId";
 import styles from './PlayerPage.module.css';
 
 function buildVideoFilter(settings: PlayerSettings): string {
@@ -34,7 +25,6 @@ function buildVideoFilter(settings: PlayerSettings): string {
       return "none";
   }
 }
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
 
 interface PlayerPageProps {
   // movie data
@@ -99,12 +89,9 @@ interface PlayerPageProps {
   applySubtitle: (content: string, lang: string) => void;
   handleSearchSubtitles: (videoId: string) => Promise<void>;
   handleDownloadSubtitle: (sub: OnlineSubtitleResult) => Promise<void>;
-<<<<<<< HEAD
   convertMovieToMp4: (movie: MovieRecord) => Promise<boolean>;
-=======
   handlePlaybackTimeUpdate: (positionSeconds: number) => Promise<void>;
   handlePlaybackEnded: () => Promise<void>;
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
 
   // desktop api
   playerSaveSettings: (settings: PlayerSettings) => Promise<void>;
@@ -163,12 +150,9 @@ export function PlayerPage({
   applySubtitle,
   handleSearchSubtitles,
   handleDownloadSubtitle,
-<<<<<<< HEAD
-  convertMovieToMp4,
-=======
   handlePlaybackTimeUpdate,
   handlePlaybackEnded,
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
+  convertMovieToMp4,
   playerSaveSettings,
   playerDownloadSubtitleFile,
   playerOpenFile,
@@ -176,18 +160,6 @@ export function PlayerPage({
   const [isConverting, setIsConverting] = useState(false);
   const playerMovie = movies.find((m) => m.id === playerMovieId) ?? null;
   const allPlayerMovies = allMoviesPool.length > 0 ? allMoviesPool : movies;
-<<<<<<< HEAD
-  const currentVideoSearchId = (() => {
-    if (!playerMovie) return "";
-    const stem = (playerMovie.sourcePath ?? "").split(/[\\/]/).pop() ?? "";
-    const basename = stem.replace(/\.[^/.]+$/, "");
-    return (
-      extractStrictJavVideoIdCandidates(basename)[0] ??
-      extractVideoIdCandidates(basename)[0] ??
-      ""
-    );
-  })();
-=======
   const [videoHidden, setVideoHidden] = useState(false);
   const [showDropdown, setShowDropdown] = useState(false);
   const [closingDropdown, setClosingDropdown] = useState(false);
@@ -238,7 +210,16 @@ export function PlayerPage({
       if (dropdownTimer.current) { window.clearTimeout(dropdownTimer.current); dropdownTimer.current = null; }
     };
   }, [playerShowMovieList]);
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
+  const currentVideoSearchId = detectedSubtitleId || (() => {
+    if (!playerMovie) return "";
+    const stem = (playerMovie.sourcePath ?? "").split(/[\\/]/).pop() ?? "";
+    const basename = stem.replace(/\.[^/.]+$/, "");
+    return (
+      extractStrictJavVideoIdCandidates(basename)[0] ??
+      extractVideoIdCandidates(basename)[0] ??
+      ""
+    );
+  })();
 
   return (
     <section className="page player-page" ref={playerContainerRef}>
@@ -370,20 +351,7 @@ export function PlayerPage({
               }}
               onDurationChange={() => setPlayerDuration(videoRef.current?.duration ?? 0)}
               onLoadedMetadata={() => {
-<<<<<<< HEAD
                 setPlayerPlaybackError(null);
-              }}
-              onError={() => {
-                const mediaError = videoRef.current?.error;
-                const message =
-                  mediaError?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
-                    ? "This video format is not supported by the built-in player."
-                    : mediaError?.code === MediaError.MEDIA_ERR_DECODE
-                      ? "The video could not be decoded."
-                      : "The video failed to load.";
-                setPlayerPlaybackError(message);
-                setPlayerPlaying(false);
-=======
                 if (!videoRef.current) return;
                 const restorePosition = pendingRestorePositionRef.current;
                 if (typeof restorePosition === "number" && restorePosition > 0) {
@@ -395,7 +363,17 @@ export function PlayerPage({
                   pendingRestorePositionRef.current = null;
                 }
                 void videoRef.current.play().catch(() => {});
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
+              }}
+              onError={() => {
+                const mediaError = videoRef.current?.error;
+                const message =
+                  mediaError?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
+                    ? "This video format is not supported by the built-in player."
+                    : mediaError?.code === MediaError.MEDIA_ERR_DECODE
+                      ? "The video could not be decoded."
+                      : "The video failed to load.";
+                setPlayerPlaybackError(message);
+                setPlayerPlaying(false);
               }}
               onEnded={() => {
                 setPlayerPlaying(false);
@@ -767,17 +745,11 @@ export function PlayerPage({
               <button
                 className="player-sub-search-btn"
                 type="button"
-<<<<<<< HEAD
-                disabled={playerSubSearching || !currentVideoSearchId}
-                onClick={() => {
-                  if (currentVideoSearchId) void handleSearchSubtitles(currentVideoSearchId);
-=======
                 disabled={playerSubSearching || !playerSubSearchQuery.trim()}
                 onClick={() => {
                   if (playerSubSearchQuery.trim()) {
                     void handleSearchSubtitles(playerSubSearchQuery.trim());
                   }
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
                 }}
               >
                 Search typed ID
@@ -805,17 +777,10 @@ export function PlayerPage({
             {playerSubSearching && (
               <p className="player-sub-hint">Searching SubtitleCat…</p>
             )}
-<<<<<<< HEAD
-            {!playerSubSearching && playerSubtitles.length === 0 && currentVideoSearchId && (
-              <p className="player-sub-hint">
-                {playerSubHasSearched
-                  ? `No results for "${currentVideoSearchId}".`
-=======
             {!playerSubSearching && playerSubtitles.length === 0 && playerSubSearchQuery && (
               <p className="player-sub-hint">
                 {playerSubHasSearched
                   ? `No results for "${playerSubSearchQuery}".`
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
                   : "Press Search to find subtitles."}
               </p>
             )}

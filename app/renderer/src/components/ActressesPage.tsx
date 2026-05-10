@@ -22,12 +22,9 @@ interface ActressesPageProps {
   changeActressGridCols: (cols: number) => void;
   actressModeFilter: "all" | LibraryMode;
   setActressModeFilter: (mode: "all" | LibraryMode) => void;
-<<<<<<< HEAD
   gentleUnlocked: boolean;
-=======
   actressSortMode: "count" | "studio" | "tag";
   setActressSortMode: (mode: "count" | "studio" | "tag") => void;
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
   isRefreshingActressPhotos: boolean;
   setIsRefreshingActressPhotos: (v: boolean) => void;
   actressPhotos: Record<string, string>;
@@ -69,12 +66,9 @@ export function ActressesPage({
   changeActressGridCols,
   actressModeFilter,
   setActressModeFilter,
-<<<<<<< HEAD
   gentleUnlocked,
-=======
   actressSortMode,
   setActressSortMode,
->>>>>>> d702298d082826c3cf7f1ce4992066a6598956e7
   isRefreshingActressPhotos,
   allMoviesPool,
   movies,

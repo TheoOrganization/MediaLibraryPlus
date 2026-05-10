@@ -110,65 +110,6 @@ export function extractStrictJavVideoIdCandidates(value: string): string[] {
   const seen = new Set<string>();
 
   const addCandidate = (candidate: string | null) => {
-    if (!candidate) {
-      return;
-    }
-
-    const normalizedCandidate = candidate
-      .toUpperCase()
-      .replace(/[_\s]+/g, "-")
-      .replace(/-+/g, "-")
-      .replace(/^-|-$/g, "");
-
-    const prefix = normalizedCandidate.split("-")[0];
-    if (
-      !prefix ||
-      prefix.length < 2 ||
-      prefix.length > 6 ||
-      EXCLUDED_PREFIXES.has(prefix) ||
-      EXCLUDED_STRICT_PREFIXES.has(prefix) ||
-      seen.has(normalizedCandidate)
-    ) {
-      return;
-    }
-
-    seen.add(normalizedCandidate);
-    matches.push(normalizedCandidate);
-  };
-
-  const fc2Match = normalized.match(/\bFC2[- ]PPV[- ](\d{3,8})\b/i);
-  if (fc2Match) {
-    addCandidate(`FC2-PPV-${fc2Match[1]}`);
-  }
-
-  const strictPattern = /\b([A-Z]{2,10})[- ](\d{3,6})(?:[- ]([A-Z]{1,4}))?\b/g;
-  for (const match of normalized.matchAll(strictPattern)) {
-    const [, prefix, digits, suffix] = match;
-    const base = `${prefix}-${digits}`;
-    addCandidate(base);
-    if (suffix) {
-      const suf = suffix.toUpperCase();
-      if (suf !== prefix) {
-        addCandidate(`${base}-${suffix}`);
-      }
-    }
-  }
-
-  return matches;
-}
-
-export function extractStrictJavVideoIdCandidates(value: string): string[] {
-  const normalized = value
-    .toUpperCase()
-    .replace(/[._]+/g, " ")
-    .replace(/[()[\]{}]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  const matches: string[] = [];
-  const seen = new Set<string>();
-
-  const addCandidate = (candidate: string | null) => {
     if (!candidate) return;
 
     const normalizedCandidate = candidate

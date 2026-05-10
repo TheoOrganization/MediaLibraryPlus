@@ -425,9 +425,6 @@ export function App() {
       );
     });
     return cleanup;
-  }, [desktopApi]); // eslint-disable-line react-hooks/exhaustive-deps
-    });
-    return cleanup;
   }, [desktopApi, settings, refreshMovies, deferredSearch, actressModeFilter, setActressModeFilter]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!desktopApi) {
@@ -526,13 +523,6 @@ export function App() {
             actressModeFilter={actressModeFilter}
             setActressModeFilter={setActressModeFilter}
             gentleUnlocked={appState?.gentleUnlocked ?? false}
-            isRefreshingActressPhotos={isRefreshingActressPhotos}
-            setIsRefreshingActressPhotos={setIsRefreshingActressPhotos}
-            actressPhotos={actressPhotos}
-            setActressPhotos={setActressPhotos}
-            allMoviesPool={allMoviesPool}
-            movies={movies}
-            selectedMovieId={selectedMovieId}
             actressSortMode={actressSortMode}
             setActressSortMode={setActressSortMode}
             isRefreshingActressPhotos={isRefreshingActressPhotos}
@@ -642,7 +632,6 @@ export function App() {
             pendingRestorePositionRef={pendingRestorePositionRef}
             handlePlaybackTimeUpdate={handlePlaybackTimeUpdate}
             handlePlaybackEnded={handlePlaybackEnded}
-            convertMovieToMp4={convertMovieToMp4}
             playerSaveSettings={async (s) => { await desktopApi?.playerSaveSettings(s); }}
             playerDownloadSubtitleFile={async (url) => desktopApi?.playerDownloadSubtitle(url) ?? null}
             playerOpenFile={async (filePath) => { await desktopApi?.openFile(filePath); }}

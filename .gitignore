@@ -31,6 +31,12 @@ test-results/
 # Local Copilot workspace artifacts
 .codex/
 
+# Freebuff session workspace artifacts
+.freebuff/
+
+# IDE
+.idea/
+
 # Grunt intermediate storage (https://gruntjs.com/creating-plugins#storing-task-files)
 .grunt
 

@@ -8,12 +8,25 @@
         "postinstall": "electron-builder install-app-deps",
         "start": "npm run rebuild:electron && electron .",
         "dev": "node scripts/dev.cjs",
-        "rebuild:node": "npm rebuild better-sqlite3",
-        "rebuild:electron": "electron-rebuild -f -w better-sqlite3",
-        "test": "npm run rebuild:node && vitest run",
-        "test:e2e": "npm run rebuild:electron && npm run build && playwright test",
-        "dist": "electron-builder --win --x64"
-    },
+    "rebuild:node": "node scripts/rebuild-node.cjs",
+    "rebuild:electron": "node scripts/rebuild-electron.cjs",
+    "verify:abi": "node scripts/abi-check.cjs",
+    "verify:abi:electron": "node scripts/abi-check.cjs --electron",
+    "diagnose:abi": "node scripts/diagnose-abi.cjs",
+    "drill:abi": "node scripts/drill-abi-contract.cjs",
+    "pretest": "npm run verify:abi",
+    "test": "vitest run",
+    "pretest:e2e": "npm run rebuild:electron && npm run verify:abi:electron",
+    "test:e2e": "npm run build && playwright test",
+      "dist": "electron-builder --win --x64"
+  },
+  "allowScripts": {
+    "better-sqlite3": true,
+    "electron": true,
+    "esbuild": true,
+    "ffmpeg-static": true,
+    "lzma-native": true
+  },
     "author": "Theo",
     "dependencies": {
         "@modelcontextprotocol/sdk": "^1.0.0",

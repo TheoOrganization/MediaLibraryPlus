@@ -1,5 +1,8 @@
 # MediaLibrary Plus
 
+[![CI](https://github.com/Creative-hub554/medialibrary-plus/actions/workflows/ci.yml/badge.svg)](https://github.com/Creative-hub554/medialibrary-plus/actions/workflows/ci.yml)
+[![ABI Contract Drill](https://github.com/Creative-hub554/medialibrary-plus/actions/workflows/drill.yml/badge.svg)](https://github.com/Creative-hub554/medialibrary-plus/actions/workflows/drill.yml)
+
 MediaLibrary Plus is a Windows desktop app for organizing and browsing local video libraries, with a focus on JAV collections. It scans folders, filters supported video files, generates poster-based browsing views, organizes files into Normal and Gentle Mode workspaces, and provides a built-in player with subtitle support.
 
 ## What the app does
@@ -31,6 +34,7 @@ MediaLibrary Plus is a Windows desktop app for organizing and browsing local vid
 ### Library
 
 - Browse all imported titles as poster cards
+- Search titles by name, video ID, actress, or keyword with relevance-ranked results
 - Switch between Normal Mode and Gentle Mode collections
 - Batch select multiple titles
 - Move selected videos between modes
@@ -109,6 +113,20 @@ Typical behavior:
 - Download subtitles in the selected language
 - Apply downloaded subtitles in the built-in player
 
+## Search
+
+The library search box looks across titles, video IDs, file paths, actresses, and keywords. Results are ranked by relevance rather than import date alone.
+
+- Multi-word queries match titles containing any of the words, and titles matching more of the words rank higher
+- Ranking tiers, highest first: exact or whole title match → title contains the words → video ID match → actress match → keyword match → file path-only match
+- Titles that tie within a tier fall back to import recency (newest first), then title A–Z
+- Query terms of 1–2 characters use a simpler substring match because the full-text index (FTS5 trigram) only indexes terms of 3+ characters
+- Matching text is highlighted on each result card so you can see why a title matched
+- A Relevance / Date toggle above the library grid switches result ordering: Relevance uses the ranking above, Date restores pure import recency (the choice is remembered between sessions)
+- A query uses at most 8 distinct words; repeated and extra words are ignored
+
+Implementation notes for contributors: the ranking ladder lives in `app/database/database.ts` (`rankAndPage`), matched rows are fetched through the FTS5 index, and per-keystroke latency is tracked by `scripts/benchmark-file-exists-cache.mjs`. A full deep-dive — index lifecycle, integrity sweep, and the missing-file flag — is in [docs/search.md](docs/search.md).
+
 ## Gentle Mode
 
 Gentle Mode is protected by a shortcut-based unlock flow.
@@ -125,13 +143,19 @@ npm install
 npm run dev
 ```
 
+For contributors: start with [CONTRIBUTING.md](CONTRIBUTING.md) — what the
+enforcement stack checks and when. Code maps: [docs/architecture.md](docs/architecture.md)
+(processes, IPC, data flows), [docs/testing.md](docs/testing.md) (the
+two-runtime ABI dance), and [docs/search.md](docs/search.md) (search
+internals).
+
 ## Scripts
 
 - `npm run dev` - start the Electron development flow
 - `npm run build` - type-check and build the app
 - `npm start` - launch the packaged Electron app
-- `npm test` - run the Vitest unit suite
-- `npm run test:e2e` - run the Playwright end-to-end suite
+- `npm test` - run the ABI gate (`pretest`), then the Vitest unit suite
+- `npm run test:e2e` - Electron-ABI rebuild + gate (`pretest:e2e`), then build and the Playwright end-to-end suite
 
 ## Notes
 
